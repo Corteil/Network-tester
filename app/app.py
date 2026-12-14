@@ -195,7 +195,9 @@ def build_status():
 # ---- the lights app's own log: disconnects, rejoins, restarts -------------------------------
 LINE_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d{3} (.)(\S+)\s+(.*)$")
 HEALTH_RE = re.compile(r"^(.+?): last heard ([\d.]+) s ago, signal (\S+), up (\S+) s, joined (\S+) times")
-SILENT_S = 10  # the lights app itself flags a board as bad after this long without a word
+OFFLINE_RE = re.compile(r"^(.+) stopped answering$")
+ONLINE_RE = re.compile(r"^(.+) is answering again")
+GONE_S = 16  # the lights app calls a board offline after this many seconds without a word
 lights_state = {"ok": None, "error": "not polled yet", "checked": None}
 
 
@@ -214,6 +216,15 @@ def ingest_line(c, line):
     ts = int(time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S")))
     if kind == "event":
         c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, "", "event", text[:200]))
+        off, on = OFFLINE_RE.match(text), ONLINE_RE.match(text)
+        if off:
+            c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, off.group(1), "offline", "went offline"))
+        elif on:
+            board = on.group(1)
+            was = c.execute("SELECT ts FROM lights_events WHERE board=? AND kind='offline' AND ts<=? ORDER BY ts DESC LIMIT 1",
+                            (board, ts)).fetchone()
+            how = "back online after about %d s" % (ts - was[0] + GONE_S) if was else "back online"
+            c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, "online", how))
         return
     if kind != "health":
         return
@@ -236,8 +247,6 @@ def ingest_line(c, line):
         ev.append(("rejoin", "rejoined WiFi (%d time%s)" % (joins - p_joins, "" if joins - p_joins == 1 else "s")))
     if up is not None and p_up is not None and up < p_up - 5:
         ev.append(("restart", "restarted"))
-    if heard is not None and heard > SILENT_S and (p_heard is None or p_heard <= SILENT_S):
-        ev.append(("silent", "went silent (%.0f s without a word)" % heard))
     for k, t in ev:
         c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, k, t))
 

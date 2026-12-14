@@ -60,9 +60,10 @@ turns WiFi power-save off, and reboots itself if the network stays down.
 ## Lights log integration
 
 The lights app on xmas-pi writes a debug log and serves it at `/api/log`. Once a minute it logs each
-board's signal, uptime, last-heard age and how many times it has joined WiFi. The dashboard reads
-that every 30 seconds and turns it into events: **rejoined WiFi** (join count went up),
-**restarted** (uptime went back), **went silent** (no word for over 10 s). Each event is compared
+board's signal, uptime, last-heard age and how many times it has joined WiFi, and it logs an
+event the moment a board stops answering or answers again. The dashboard reads the log every
+30 seconds and shows: **went offline** and **back online after about N s** (exact times, from the
+lights app's own events), **rejoined WiFi** (join count went up) and **restarted** (uptime went back). Each event is compared
 with the wired checks at that moment, so the page tells you whether the network also lost packets
 or the fault was WiFi/the board only. Events appear in the "Lights" section and as purple lines
 on the charts, next to your own logged changes.
@@ -72,7 +73,7 @@ on the charts, next to your own logged changes.
   on the `wifi` target (it defaults to the label).
 - If the lights page has a password, the log returns 401/403 and the dashboard says so; reading it
   with the lights app's update key is not implemented yet.
-- Health lines are once a minute, so event times are accurate to about a minute.
+- Offline/online events are exact; rejoin and restart events come from the once-a-minute health lines, so they are accurate to about a minute.
 - The lights log is read only; nothing is written to the lights app.
 
 ## Dashboard settings

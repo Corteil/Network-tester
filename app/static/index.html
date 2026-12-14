@@ -203,7 +203,7 @@ async function loadLights() {
   }));
   $('lEvents').replaceChildren(...d.events.map(e => {
     let why = '';
-    if (e.kind !== 'restart') why = e.network_loss.length ? ' · network also lost packets: ' + e.network_loss.join(', ')
+    if (e.kind === 'rejoin' || e.kind === 'offline') why = e.network_loss.length ? ' · network also lost packets: ' + e.network_loss.join(', ')
                                                          : ' · network was clean (WiFi or the board itself)';
     return el('div', {}, new Date(e.ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + e.board + ' ' + e.text + why);
   }));
@@ -277,9 +277,9 @@ async function drawChart() {
     c.stroke();
   }
   c.strokeStyle = '#bc8cff'; c.fillStyle = '#bc8cff'; c.lineWidth = 1.5;
-  d.lights.forEach(e => { const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(e[1] + ' ' + e[2].split(' ')[0], x + 3, 26); });
+  d.lights.forEach(e => { const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(e[1] + ' ' + e[2].split(' ').slice(0, 2).join(' '), x + 3, 26); });
   $('mNote').textContent = (heart ? 'RSSI (dBm)' : 'Average latency (ms), red bars = packet loss') +
-    ' · dashed = logged changes · purple = lights app rejoin/restart/silent' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') + (pts.length ? '' : ' · no history yet');
+    ' · dashed = logged changes · purple = lights app offline/online/rejoin/restart' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') + (pts.length ? '' : ' · no history yet');
 }
 
 refresh(); loadNotes(); loadLights();
