@@ -176,7 +176,7 @@ function render(s) {
   $('pause').textContent = s.paused ? 'Resume monitoring' : 'Pause monitoring';
 
   const t = $('rows'); t.replaceChildren();
-  const order = ['wan', 'lan', 'wifi'];
+  const order = ['wan', 'hub', 'lan', 'wifi'];
   const rows = [...s.rows].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer));
   rows.forEach(r => {
     const tr = el('tr', {className:'row'});

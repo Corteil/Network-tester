@@ -30,14 +30,14 @@ Plasma 2350 W boards. That is live and must not be disturbed (see Rules).
 | `.env.example` | copy to `.env` (gitignored): ports/paths/tokens/ntfy topic |
 | `pico/main.py`, `secrets.example.py` | MicroPython WiFi heartbeat probe for a workshop Pico W |
 | `smokeping/Targets` | Smokeping target list (copied into the container's config dir) |
-| `tests/test_alerts.py` | unit tests for alert logic (`python3 -m unittest discover -s tests`) |
+| `tests/` | unit tests for alert logic and `diagnose()` (`python3 -m unittest discover -s tests`) |
 | `targets.md`, `CHANGELOG.md` | planning notes (partly superseded by `targets.toml`); change log |
 
 ## Design in one paragraph
 
 netmon-web runs one ping thread per target (default every 5 s), keeps the last 720 samples in memory and
 writes **one aggregated row per target per minute** to SQLite (low SD-card wear, 14 days kept). Targets
-have a layer (`wan`/`lan`/`wifi`); `diagnose()` turns layer states into a plain-English verdict. WiFi
+have a layer (`wan`/`hub`/`lan`/`wifi`); `diagnose()` turns layer states into a plain-English verdict. WiFi
 devices without ICMP (the Pico W) send HTTP GET heartbeats to `/api/heartbeat/<name>?rssi=...`. A poller
 reads the lights app's `GET /api/log?after=N` every 30 s and extracts: `X stopped answering` /
 `X is answering again` (exact events), and per-board health lines (`signal`, `up`, `joined N times`) from
