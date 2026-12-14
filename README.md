@@ -18,6 +18,9 @@ It also links to the tools below.
 | Smokeping | `http://xmas-pi.local:8081` | latency and packet-loss graphs |
 | Speedtest Tracker | `http://xmas-pi.local:8082` | scheduled speed tests |
 
+> Using Claude Code on the Pi or your computer? It reads `CLAUDE.md`, a handoff guide with the
+> setup checklist and a list of what still needs testing on real hardware.
+
 ## Not touching the lights
 
 The `xmas-lights` app on the same Pi serves its web UI and Alexa discovery on
