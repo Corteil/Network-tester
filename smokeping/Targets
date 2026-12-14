@@ -1,0 +1,55 @@
+*** Targets ***
+
+probe = FPing
+
+menu = Top
+title = Home network latency
+remark = Latency and packet loss from xmas-pi. Edit the host lines below, then restart the smokeping container.
+
+# --- Internet (WAN) ---------------------------------------------------------
++ Internet
+menu = Internet
+title = Internet targets
+
+++ Cloudflare
+menu = Cloudflare 1.1.1.1
+title = Cloudflare DNS
+host = 1.1.1.1
+
+++ Google
+menu = Google 8.8.8.8
+title = Google DNS
+host = 8.8.8.8
+
+# Find the first hop past your router with: traceroute -n 1.1.1.1
+# (the first public IP is usually the Virgin Media gateway)
+++ ISPGateway
+menu = ISP first hop
+title = ISP first hop (CHANGE ME)
+host = 192.0.2.1
+
+# --- Local network (LAN) ----------------------------------------------------
++ LAN
+menu = LAN
+title = Local network
+
+++ Router
+menu = Router / main Deco
+title = Router / main Deco (CHANGE ME)
+host = 192.168.1.1
+
+# --- WiFi clients -----------------------------------------------------------
+# One entry per Plasma 2350 W. Give each a DHCP reservation first.
++ WiFi
+menu = WiFi devices
+title = WiFi devices (Plasmas)
+
+++ Plasma1
+menu = Plasma 1
+title = Plasma 1 - location (CHANGE ME)
+host = 192.168.1.50
+
+++ Plasma2
+menu = Plasma 2
+title = Plasma 2 - location (CHANGE ME)
+host = 192.168.1.51

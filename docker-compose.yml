@@ -1,0 +1,55 @@
+# Home network monitoring stack for xmas-pi (Raspberry Pi 4, 64-bit OS).
+# Everything stays on the default bridge network (NOT host networking) and
+# avoids port 80/1900, which the xmas-lights app (web UI + Alexa discovery) uses.
+#
+#   Uptime Kuma       http://xmas-pi.local:3001   ping/DNS/HTTP checks, push monitors, alerts
+#   Smokeping         http://xmas-pi.local:8081   latency + packet-loss graphs
+#   Speedtest Tracker http://xmas-pi.local:8082   scheduled speed tests
+#
+# Data lives in DATA_DIR (outside the repo) so a git pull never touches history.
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ${DATA_DIR:-/srv/netmon}/kuma:/app/data
+    environment:
+      - TZ=${TZ:-Europe/London}
+
+  smokeping:
+    image: lscr.io/linuxserver/smokeping:latest
+    container_name: smokeping
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-Europe/London}
+    volumes:
+      # Copy smokeping/Targets to ${DATA_DIR}/smokeping/config/Targets (see README)
+      - ${DATA_DIR:-/srv/netmon}/smokeping/config:/config
+      - ${DATA_DIR:-/srv/netmon}/smokeping/data:/data
+
+  speedtest-tracker:
+    image: lscr.io/linuxserver/speedtest-tracker:latest
+    container_name: speedtest-tracker
+    restart: unless-stopped
+    ports:
+      - "8082:80"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-Europe/London}
+      - APP_KEY=${SPEEDTEST_APP_KEY:?set SPEEDTEST_APP_KEY in .env}
+      - APP_URL=http://xmas-pi.local:8082
+      - DB_CONNECTION=sqlite
+      - DISPLAY_TIMEZONE=${TZ:-Europe/London}
+      # Runs at 03:30, 09:30 and 15:30 - away from the evening lights/Alexa use.
+      - SPEEDTEST_SCHEDULE=${SPEEDTEST_SCHEDULE:-30 3,9,15 * * *}
+    volumes:
+      - ${DATA_DIR:-/srv/netmon}/speedtest:/config
