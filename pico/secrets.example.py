@@ -3,10 +3,13 @@
 WIFI_SSID = "your-ssid"
 WIFI_PASSWORD = "your-password"
 
-# In Uptime Kuma: Add New Monitor -> type "Push" -> copy the token from the URL.
-# Use the Pi's IP address, not xmas-pi.local (MicroPython can't resolve .local).
-KUMA_PUSH_URL = "http://192.168.1.10:3001/api/push/YOUR_TOKEN"
+# Where to send heartbeats. Use the Pi's IP address, not xmas-pi.local
+# (MicroPython can't resolve .local names). Either:
+#   dashboard:  http://192.168.1.10:8080/api/heartbeat/workshop-pico
+#   Uptime Kuma push monitor:  http://192.168.1.10:3001/api/push/YOUR_TOKEN
+# (the name after /heartbeat/ must match a [[device]] in targets.toml)
+HEARTBEAT_URL = "http://192.168.1.10:8080/api/heartbeat/workshop-pico"
 
-# Seconds between heartbeats. Set the Kuma monitor's heartbeat interval to
-# at least 3x this so one missed beat doesn't trigger an alert.
+# Seconds between heartbeats. Keep it equal to interval_s for the device in
+# targets.toml; the dashboard calls it down after 3 missed beats.
 INTERVAL_S = 20

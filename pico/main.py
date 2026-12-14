@@ -1,8 +1,8 @@
 """WiFi heartbeat probe for a Pico W / Pico 2 W (MicroPython).
 
-Joins WiFi, then calls an Uptime Kuma "push" URL every INTERVAL_S seconds with
-the signal strength (RSSI) and time taken for the previous request.
-Kuma alerts if the heartbeats stop. Reconnects and resets itself if WiFi
+Joins WiFi, then calls HEARTBEAT_URL (the netmon-web dashboard, or an Uptime
+Kuma "push" URL) every INTERVAL_S seconds with the signal strength (RSSI) and
+time taken for the previous request. The receiver alerts if heartbeats stop. Reconnects and resets itself if WiFi
 or the network stays down.
 """
 import time
@@ -57,8 +57,10 @@ def rssi():
 
 
 def beat(last_ms):
-    url = "{}?status=up&msg=rssi%20{}dBm&ping={}".format(
-        secrets.KUMA_PUSH_URL, rssi(), last_ms
+    # status/msg/ping are for Uptime Kuma push monitors; rssi is for the dashboard.
+    r_ = rssi()
+    url = "{}?status=up&msg=rssi%20{}dBm&ping={}&rssi={}".format(
+        secrets.HEARTBEAT_URL, r_, last_ms, r_
     )
     t0 = time.ticks_ms()
     r = requests.get(url, timeout=5)

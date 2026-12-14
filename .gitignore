@@ -1,4 +1,5 @@
 .env
+targets.toml
 secrets.py
 *.pyc
 __pycache__/

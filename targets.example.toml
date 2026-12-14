@@ -1,0 +1,55 @@
+# Copy to targets.toml and edit (targets.toml is gitignored).
+#   cp targets.example.toml targets.toml
+
+[settings]
+interval_s = 5          # seconds between pings per target
+
+# Cards on the dashboard. {host} becomes whatever address you opened the page with.
+[links]
+"Uptime Kuma"       = "http://{host}:3001"
+"Smokeping"         = "http://{host}:8081"
+"Speedtest Tracker" = "http://{host}:8082"
+"Xmas lights"       = "http://{host}"
+
+# layer = wan | lan | wifi
+[[target]]
+name = "cloudflare"
+label = "Cloudflare 1.1.1.1"
+host = "1.1.1.1"
+layer = "wan"
+
+[[target]]
+name = "google"
+label = "Google 8.8.8.8"
+host = "8.8.8.8"
+layer = "wan"
+
+[[target]]
+name = "isp-hop"
+label = "ISP first hop"
+host = "192.0.2.1"      # CHANGE ME: first public IP in `traceroute -n 1.1.1.1`
+layer = "wan"
+
+[[target]]
+name = "router"
+label = "Router / main Deco"
+host = "192.168.1.1"    # CHANGE ME
+layer = "lan"
+
+[[target]]
+name = "plasma1"
+label = "Plasma 1"
+host = "192.168.1.50"   # CHANGE ME (give it a DHCP reservation)
+layer = "wifi"
+
+[[target]]
+name = "plasma2"
+label = "Plasma 2"
+host = "192.168.1.51"   # CHANGE ME
+layer = "wifi"
+
+# Devices that send heartbeats to  http://xmas-pi.local:8080/api/heartbeat/<name>?rssi=-60
+[[device]]
+name = "workshop-pico"
+label = "Workshop Pico W"
+interval_s = 20

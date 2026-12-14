@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home network</title>
+<style>
+  :root { --bg:#0f1419; --card:#18202a; --line:#2a3542; --fg:#e6edf3; --mut:#8b98a5;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui,sans-serif; }
+  main { max-width:900px; margin:0 auto; padding:12px; }
+  h1 { font-size:18px; margin:4px 0 10px; display:flex; justify-content:space-between; align-items:center; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin:18px 0 6px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  #verdict { font-weight:600; border-left:6px solid var(--ok); }
+  #verdict.warn { border-color:var(--warn); } #verdict.bad { border-color:var(--bad); }
+  .pills { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  .pill { padding:2px 10px; border-radius:99px; border:1px solid var(--line); font-size:13px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--mut); margin-right:6px; }
+  .ok { background:var(--ok); } .degraded { background:var(--warn); } .down { background:var(--bad); }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:7px 4px; border-top:1px solid var(--line); vertical-align:middle; }
+  tr:first-child td { border-top:0; }
+  tr.row { cursor:pointer; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--mut); }
+  .sub { color:var(--mut); font-size:12px; }
+  canvas.spark { width:90px; height:22px; display:block; }
+  button, select, input { font:inherit; color:var(--fg); background:#223040; border:1px solid var(--line);
+                          border-radius:8px; padding:8px 12px; }
+  button { cursor:pointer; } button:active { background:#2c4056; }
+  .ctl { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+  input[type=text] { flex:1; min-width:160px; }
+  pre { margin:8px 0 0; padding:8px; background:#0b0f14; border-radius:8px; max-height:220px; overflow:auto;
+        font-size:12px; white-space:pre-wrap; }
+  .links { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }
+  .links a { display:block; text-decoration:none; color:var(--fg); text-align:center; padding:12px 8px;
+             background:var(--card); border:1px solid var(--line); border-radius:10px; }
+  .links a:active { background:#223040; }
+  #modal { position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; padding:10px; }
+  #modal .card { width:100%; max-width:860px; }
+  #chart { width:100%; height:260px; display:block; }
+  .notes div { padding:3px 0; border-top:1px solid var(--line); font-size:13px; }
+  .notes div:first-child { border-top:0; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span>Home network</span><span class="sub" id="stamp"></span></h1>
+  <div class="card" id="verdict">Loading&hellip;</div>
+  <div class="pills" id="pills"></div>
+
+  <h2>Checks</h2>
+  <div class="card"><table id="rows"></table></div>
+
+  <h2>Controls</h2>
+  <div class="card">
+    <div class="ctl">
+      <button id="pause">Pause monitoring</button>
+      <button id="speed">Run speed test</button>
+    </div>
+    <div class="ctl">
+      <select id="trTarget"></select>
+      <button id="trBtn">Traceroute</button>
+    </div>
+    <pre id="out" hidden></pre>
+    <div class="ctl" style="margin-top:12px">
+      <input type="text" id="noteText" maxlength="300" placeholder="Log a change, e.g. Swapped Decos for Flint 3">
+      <button id="noteBtn">Log it</button>
+    </div>
+    <div class="notes" id="notes"></div>
+  </div>
+
+  <h2>Tools</h2>
+  <div class="links" id="links"></div>
+</main>
+
+<div id="modal"><div class="card">
+  <div class="ctl" style="justify-content:space-between">
+    <strong id="mTitle"></strong>
+    <span>
+      <select id="mRange"><option value="1">1 h</option><option value="6">6 h</option>
+        <option value="24" selected>24 h</option><option value="168">7 days</option></select>
+      <button id="mClose">Close</button>
+    </span>
+  </div>
+  <canvas id="chart"></canvas>
+  <div class="sub" id="mNote"></div>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = {ok:'#3fb950', degraded:'#d29922', down:'#f85149'};
+let status = null, current = null;
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props || {});
+  kids.forEach(k => e.append(k));
+  return e;
+}
+
+async function api(path, opts) {
+  const o = Object.assign({headers:{}}, opts || {});
+  const tok = localStorage.getItem('token');
+  if (tok) o.headers['X-Token'] = tok;
+  if (o.body) o.headers['Content-Type'] = 'application/json';
+  let r = await fetch(path, o);
+  if (r.status === 403) {
+    const t = prompt('Action token:');
+    if (t) { localStorage.setItem('token', t); o.headers['X-Token'] = t; r = await fetch(path, o); }
+  }
+  return r.json();
+}
+
+function spark(canvas, vals) {
+  const dpr = window.devicePixelRatio || 1, w = 90, h = 22;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const c = canvas.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, w, h);
+  const ok = vals.filter(v => v !== null);
+  if (!ok.length) return;
+  const max = Math.max(...ok, 1), step = w / Math.max(1, vals.length - 1);
+  c.strokeStyle = '#58a6ff'; c.lineWidth = 1.2; c.beginPath();
+  let pen = false;
+  vals.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    const x = i * step, y = h - 2 - (v / max) * (h - 4);
+    pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true;
+  });
+  c.stroke();
+  c.fillStyle = '#f85149';
+  vals.forEach((v, i) => { if (v === null) c.fillRect(i * step - 1, 0, 2, h); });
+}
+
+function render(s) {
+  status = s;
+  const v = $('verdict'); v.textContent = s.diagnosis + (s.paused ? '  (monitoring paused)' : '');
+  v.className = 'card ' + (s.level === 'good' ? '' : s.level);
+  $('stamp').textContent = new Date(s.now * 1000).toLocaleTimeString();
+  $('pills').replaceChildren(...Object.entries(s.layers).map(([k, st]) =>
+    el('span', {className:'pill'}, el('span', {className:'dot ' + st}), k.toUpperCase())));
+  $('pause').textContent = s.paused ? 'Resume monitoring' : 'Pause monitoring';
+
+  const t = $('rows'); t.replaceChildren();
+  const order = ['wan', 'lan', 'wifi'];
+  const rows = [...s.rows].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer));
+  rows.forEach(r => {
+    const tr = el('tr', {className:'row'});
+    tr.onclick = () => openChart(r);
+    const name = el('td', {}, el('span', {className:'dot ' + r.state}), r.label || r.name);
+    name.append(el('div', {className:'sub'}, r.layer.toUpperCase() + ' · ' + r.host));
+    tr.append(name);
+    if (r.host === 'heartbeat') {
+      const age = r.age_s === null ? 'no beats yet' : r.age_s + 's ago';
+      tr.append(el('td', {className:'num'}, r.rssi ? r.rssi + ' dBm' : ''), el('td', {className:'num'}, age), el('td'));
+    } else {
+      const sp = el('canvas', {className:'spark'});
+      tr.append(el('td', {className:'num'}, r.last === null ? (r.state === 'unknown' ? '…' : 'lost') : r.last.toFixed(1) + ' ms'),
+                el('td', {className:'num'}, r.loss === null ? '' : r.loss + '% loss'),
+                el('td', {}, sp));
+      requestAnimationFrame(() => spark(sp, r.spark));
+    }
+    t.append(tr);
+  });
+  const sel = $('trTarget');
+  if (!sel.options.length) s.rows.filter(r => r.host !== 'heartbeat').forEach(r => sel.add(new Option(r.label || r.name, r.name)));
+  if (!$('links').children.length) {
+    $('links').replaceChildren(...Object.entries(s.links).map(([name, url]) =>
+      el('a', {href:url.replace('{host}', location.hostname), target:'_blank', rel:'noopener'}, name)));
+  }
+}
+
+async function refresh() {
+  try { render(await (await fetch('/api/status')).json()); }
+  catch (e) { $('verdict').textContent = 'Cannot reach the monitor: ' + e; $('verdict').className = 'card bad'; }
+}
+
+async function loadNotes() {
+  const rows = await (await fetch('/api/notes')).json();
+  $('notes').replaceChildren(...rows.map(([ts, text]) =>
+    el('div', {}, new Date(ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + text)));
+}
+
+$('pause').onclick = async () => { await api('/api/pause', {method:'POST'}); refresh(); };
+$('speed').onclick = async () => {
+  const r = await api('/api/run/speedtest', {method:'POST'});
+  show(r.error ? 'Speed test: ' + r.error : 'Speed test started. Results appear in Speedtest Tracker.');
+};
+$('trBtn').onclick = async () => {
+  show('Running traceroute…');
+  const r = await api('/api/run/traceroute', {method:'POST', body:JSON.stringify({target:$('trTarget').value})});
+  show(r.output || r.error);
+};
+$('noteBtn').onclick = async () => {
+  const text = $('noteText').value.trim(); if (!text) return;
+  await api('/api/note', {method:'POST', body:JSON.stringify({text})});
+  $('noteText').value = ''; loadNotes();
+};
+function show(t) { const o = $('out'); o.hidden = false; o.textContent = t; }
+
+async function openChart(r) {
+  current = r; $('modal').style.display = 'flex'; $('mTitle').textContent = r.label || r.name; drawChart();
+}
+$('mClose').onclick = () => { $('modal').style.display = 'none'; current = null; };
+$('mRange').onchange = () => drawChart();
+
+async function drawChart() {
+  if (!current) return;
+  const hours = +$('mRange').value;
+  const d = await (await fetch('/api/history?name=' + encodeURIComponent(current.name) + '&hours=' + hours)).json();
+  const cv = $('chart'), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const c = cv.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, W, H);
+  const t1 = Date.now() / 1000, t0 = t1 - hours * 3600, L = 38, B = 18;
+  const X = ts => L + (ts - t0) / (t1 - t0) * (W - L - 4);
+  const heart = current.host === 'heartbeat';
+  const pts = heart ? d.beats.filter(b => b[1]).map(b => [b[0], b[1]]) : d.pings.filter(p => p[3] !== null && p[1] > p[2]).map(p => [p[0], p[3]]);
+  let lo = 0, hi = 10;
+  if (pts.length) { hi = Math.max(...pts.map(p => p[1])) * 1.1; lo = heart ? Math.min(...pts.map(p => p[1])) * 1.1 : 0; }
+  if (heart && !pts.length) { lo = -100; hi = -30; }
+  const Y = v => (H - B) - (v - lo) / (hi - lo || 1) * (H - B - 6);
+  c.strokeStyle = '#2a3542'; c.fillStyle = '#8b98a5'; c.font = '11px system-ui'; c.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, y = Y(v);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W, y); c.stroke(); c.fillText(v.toFixed(0), 2, y + 4);
+  }
+  if (!heart) {
+    c.fillStyle = '#f8514955';
+    d.pings.forEach(p => { if (p[2] > 0) { const h = Math.min(1, p[2] / p[1]) * 60; c.fillRect(X(p[0]), H - B - h, 2, h); } });
+  }
+  c.strokeStyle = '#58a6ff'; c.lineWidth = 1.5; c.beginPath();
+  pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])));
+  c.stroke();
+  c.setLineDash([4, 4]); c.strokeStyle = '#d29922'; c.fillStyle = '#d29922';
+  d.notes.forEach(n => { const x = X(n[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(n[1].slice(0, 24), x + 3, 12); });
+  c.setLineDash([]);
+  $('mNote').textContent = (heart ? 'RSSI (dBm)' : 'Average latency (ms), red bars = packet loss') +
+    ' · dashed lines = logged changes' + (pts.length ? '' : ' · no history yet');
+}
+
+refresh(); loadNotes();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

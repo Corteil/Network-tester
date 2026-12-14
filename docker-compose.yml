@@ -2,6 +2,7 @@
 # Everything stays on the default bridge network (NOT host networking) and
 # avoids port 80/1900, which the xmas-lights app (web UI + Alexa discovery) uses.
 #
+#   netmon-web        http://xmas-pi.local:8080   unified dashboard + controls (start here)
 #   Uptime Kuma       http://xmas-pi.local:3001   ping/DNS/HTTP checks, push monitors, alerts
 #   Smokeping         http://xmas-pi.local:8081   latency + packet-loss graphs
 #   Speedtest Tracker http://xmas-pi.local:8082   scheduled speed tests
@@ -9,6 +10,26 @@
 # Data lives in DATA_DIR (outside the repo) so a git pull never touches history.
 
 services:
+  # The one page to open: live status, diagnosis, history, controls, links to the rest.
+  netmon-web:
+    build: ./app
+    container_name: netmon-web
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    cap_add:
+      - NET_RAW   # ping
+    environment:
+      - TZ=${TZ:-Europe/London}
+      - TARGETS_FILE=/config/targets.toml
+      - DB_FILE=/data/netmon.db
+      - SPEEDTEST_URL=http://speedtest-tracker
+      - SPEEDTEST_TOKEN=${SPEEDTEST_TOKEN:-}
+      - ACTION_TOKEN=${ACTION_TOKEN:-}
+    volumes:
+      - ./targets.toml:/config/targets.toml:ro
+      - ${DATA_DIR:-/srv/netmon}/web:/data
+
   uptime-kuma:
     image: louislam/uptime-kuma:1
     container_name: uptime-kuma
