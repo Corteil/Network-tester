@@ -53,6 +53,13 @@
   <h2>Checks</h2>
   <div class="card"><table id="rows"></table></div>
 
+  <h2>Lights (from the lights app's own log)</h2>
+  <div class="card">
+    <div class="sub" id="lState"></div>
+    <table id="boards"></table>
+    <div class="notes" id="lEvents"></div>
+  </div>
+
   <h2>Controls</h2>
   <div class="card">
     <div class="ctl">
@@ -175,6 +182,34 @@ async function refresh() {
   catch (e) { $('verdict').textContent = 'Cannot reach the monitor: ' + e; $('verdict').className = 'card bad'; }
 }
 
+function dur(sec) {
+  if (sec === null || sec === undefined) return '?';
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm';
+}
+
+async function loadLights() {
+  let d;
+  try { d = await (await fetch('/api/lights')).json(); } catch (e) { return; }
+  const st = d.state;
+  $('lState').textContent = st.ok === true ? 'Reading the lights log OK' : st.ok === false ? 'Cannot read the lights log: ' + st.error : st.error;
+  $('boards').replaceChildren(...d.boards.map(b => {
+    const tr = el('tr', {}, el('td', {}, el('span', {className:'dot ' + (b.age_s > 180 || b.heard > 10 ? 'down' : 'ok')}), b.board));
+    tr.append(el('td', {className:'num'}, b.signal === null ? '' : b.signal + ' dBm'),
+              el('td', {className:'num'}, 'up ' + dur(b.up)),
+              el('td', {className:'num'}, (b.joins === null ? '?' : b.joins) + ' joins'),
+              el('td', {className:'num'}, b.age_s + 's ago'));
+    return tr;
+  }));
+  $('lEvents').replaceChildren(...d.events.map(e => {
+    let why = '';
+    if (e.kind !== 'restart') why = e.network_loss.length ? ' · network also lost packets: ' + e.network_loss.join(', ')
+                                                         : ' · network was clean (WiFi or the board itself)';
+    return el('div', {}, new Date(e.ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + e.board + ' ' + e.text + why);
+  }));
+  if (!d.events.length) $('lEvents').replaceChildren(el('div', {className:'sub'}, 'No disconnects, rejoins or restarts logged yet.'));
+}
+
 async function loadNotes() {
   const rows = await (await fetch('/api/notes')).json();
   $('notes').replaceChildren(...rows.map(([ts, text]) =>
@@ -235,12 +270,20 @@ async function drawChart() {
   c.setLineDash([4, 4]); c.strokeStyle = '#d29922'; c.fillStyle = '#d29922';
   d.notes.forEach(n => { const x = X(n[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(n[1].slice(0, 24), x + 3, 12); });
   c.setLineDash([]);
+  if (d.signal.length > 1 && !heart) {
+    const sv = d.signal.map(p => p[1]), a = Math.min(...sv), b = Math.max(...sv);
+    c.strokeStyle = '#3fb95099'; c.lineWidth = 1; c.beginPath();
+    d.signal.forEach((p, i) => { const y = (H - B) - (p[1] - a) / (b - a || 1) * (H - B - 6); i ? c.lineTo(X(p[0]), y) : c.moveTo(X(p[0]), y); });
+    c.stroke();
+  }
+  c.strokeStyle = '#bc8cff'; c.fillStyle = '#bc8cff'; c.lineWidth = 1.5;
+  d.lights.forEach(e => { const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(e[1] + ' ' + e[2].split(' ')[0], x + 3, 26); });
   $('mNote').textContent = (heart ? 'RSSI (dBm)' : 'Average latency (ms), red bars = packet loss') +
-    ' · dashed lines = logged changes' + (pts.length ? '' : ' · no history yet');
+    ' · dashed = logged changes · purple = lights app rejoin/restart/silent' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') + (pts.length ? '' : ' · no history yet');
 }
 
-refresh(); loadNotes();
-setInterval(refresh, 5000);
+refresh(); loadNotes(); loadLights();
+setInterval(refresh, 5000); setInterval(loadLights, 30000);
 </script>
 </body>
 </html>

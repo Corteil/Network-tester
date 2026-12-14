@@ -19,6 +19,8 @@ services:
       - "8080:8080"
     cap_add:
       - NET_RAW   # ping
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach the lights app on the Pi's port 80
     environment:
       - TZ=${TZ:-Europe/London}
       - TARGETS_FILE=/config/targets.toml

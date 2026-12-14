@@ -11,7 +11,14 @@ interval_s = 5          # seconds between pings per target
 "Speedtest Tracker" = "http://{host}:8082"
 "Xmas lights"       = "http://{host}"
 
+# The lights app's own log (disconnects, rejoins, restarts). From inside Docker the Pi's
+# port 80 is reached as host.docker.internal. If the lights page has a password this fails
+# with HTTP 401/403 and the dashboard says so.
+[lights]
+url = "http://host.docker.internal"
+
 # layer = wan | lan | wifi
+# For wifi targets, `board` is the board's name in the lights app (defaults to the label).
 [[target]]
 name = "cloudflare"
 label = "Cloudflare 1.1.1.1"
@@ -39,6 +46,7 @@ layer = "lan"
 [[target]]
 name = "plasma1"
 label = "Plasma 1"
+# board = "Unicorn"
 host = "192.168.1.50"   # CHANGE ME (give it a DHCP reservation)
 layer = "wifi"
 

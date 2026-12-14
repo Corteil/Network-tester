@@ -57,6 +57,24 @@ Copy `pico/main.py` and a filled-in `pico/secrets.py` (from `secrets.example.py`
 to the Pico W. It calls the dashboard (or a Kuma push URL) every `INTERVAL_S` seconds with its RSSI,
 turns WiFi power-save off, and reboots itself if the network stays down.
 
+## Lights log integration
+
+The lights app on xmas-pi writes a debug log and serves it at `/api/log`. Once a minute it logs each
+board's signal, uptime, last-heard age and how many times it has joined WiFi. The dashboard reads
+that every 30 seconds and turns it into events: **rejoined WiFi** (join count went up),
+**restarted** (uptime went back), **went silent** (no word for over 10 s). Each event is compared
+with the wired checks at that moment, so the page tells you whether the network also lost packets
+or the fault was WiFi/the board only. Events appear in the "Lights" section and as purple lines
+on the charts, next to your own logged changes.
+
+- Set `[lights] url` in `targets.toml` (default `http://host.docker.internal`, which reaches port 80 on the Pi).
+- To tie a Plasma's ping row to its board's signal and events, set `board = "<name in the lights app>"`
+  on the `wifi` target (it defaults to the label).
+- If the lights page has a password, the log returns 401/403 and the dashboard says so; reading it
+  with the lights app's update key is not implemented yet.
+- Health lines are once a minute, so event times are accurate to about a minute.
+- The lights log is read only; nothing is written to the lights app.
+
 ## Dashboard settings
 
 - `ACTION_TOKEN` in `.env` (optional): password for the control buttons. The page asks once per browser.

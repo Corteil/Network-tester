@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import tomllib
+import urllib.error
 import urllib.request
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -61,6 +62,10 @@ def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS beats (ts INTEGER, name TEXT, rssi INTEGER)")
         c.execute("CREATE INDEX IF NOT EXISTS beats_i ON beats (name, ts)")
         c.execute("CREATE TABLE IF NOT EXISTS notes (ts INTEGER, text TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS lights (ts INTEGER, board TEXT, heard REAL, signal REAL, up REAL, joins INTEGER,"
+                  " UNIQUE(ts, board))")
+        c.execute("CREATE TABLE IF NOT EXISTS lights_events (ts INTEGER, board TEXT, kind TEXT, text TEXT,"
+                  " UNIQUE(ts, board, kind, text))")
 
 
 def ping_once(host):
@@ -187,6 +192,106 @@ def build_status():
             "layers": layers, "rows": rows, "links": cfg.get("links", {})}
 
 
+# ---- the lights app's own log: disconnects, rejoins, restarts -------------------------------
+LINE_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d{3} (.)(\S+)\s+(.*)$")
+HEALTH_RE = re.compile(r"^(.+?): last heard ([\d.]+) s ago, signal (\S+), up (\S+) s, joined (\S+) times")
+SILENT_S = 10  # the lights app itself flags a board as bad after this long without a word
+lights_state = {"ok": None, "error": "not polled yet", "checked": None}
+
+
+def num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def ingest_line(c, line):
+    m = LINE_RE.match(line)
+    if not m:
+        return
+    stamp, _flag, kind, text = m.groups()
+    ts = int(time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S")))
+    if kind == "event":
+        c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, "", "event", text[:200]))
+        return
+    if kind != "health":
+        return
+    h = HEALTH_RE.match(text)
+    if not h:
+        return
+    board, heard, signal, up, joins = h.groups()
+    heard, signal, up = num(heard), num(signal), num(up)
+    joins = int(joins) if joins.isdigit() else None
+    cur = c.execute("INSERT OR IGNORE INTO lights VALUES (?,?,?,?,?,?)", (ts, board, heard, signal, up, joins))
+    if cur.rowcount == 0:
+        return  # already seen (the log is re-read from the start after a restart)
+    prev = c.execute("SELECT heard, up, joins FROM lights WHERE board=? AND ts<? ORDER BY ts DESC LIMIT 1",
+                     (board, ts)).fetchone()
+    if not prev:
+        return
+    p_heard, p_up, p_joins = prev
+    ev = []
+    if joins is not None and p_joins is not None and joins > p_joins:
+        ev.append(("rejoin", "rejoined WiFi (%d time%s)" % (joins - p_joins, "" if joins - p_joins == 1 else "s")))
+    if up is not None and p_up is not None and up < p_up - 5:
+        ev.append(("restart", "restarted"))
+    if heard is not None and heard > SILENT_S and (p_heard is None or p_heard <= SILENT_S):
+        ev.append(("silent", "went silent (%.0f s without a word)" % heard))
+    for k, t in ev:
+        c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, k, t))
+
+
+def lights_poll():
+    url = cfg.get("lights", {}).get("url", "").rstrip("/")
+    if not url:
+        lights_state.update(ok=None, error="no [lights] url in targets.toml")
+        return
+    after = 0
+    while True:
+        try:
+            with urllib.request.urlopen("%s/api/log?after=%d" % (url, after), timeout=10) as r:
+                d = json.load(r)
+            conn = db()
+            with conn:
+                for line in sorted(d.get("lines", [])):
+                    ingest_line(conn, line)
+            conn.close()
+            after = d.get("next", after)
+            lights_state.update(ok=True, error=None, checked=time.time(), board=d.get("board"))
+        except urllib.error.HTTPError as e:
+            lights_state.update(ok=False, checked=time.time(),
+                                error="the lights app said HTTP %d (does its page have a password?)" % e.code)
+        except Exception as e:  # unreachable, bad JSON, ...
+            lights_state.update(ok=False, checked=time.time(), error=str(e))
+        time.sleep(30)
+
+
+def board_for(t):
+    return (t.get("board") or t.get("label") or t["name"]).lower()
+
+
+@app.get("/api/lights")
+def api_lights():
+    now = time.time()
+    with db() as c:
+        boards = []
+        for (b,) in c.execute("SELECT DISTINCT board FROM lights").fetchall():
+            ts, heard, signal, up, joins = c.execute(
+                "SELECT ts, heard, signal, up, joins FROM lights WHERE board=? ORDER BY ts DESC LIMIT 1", (b,)).fetchone()
+            boards.append({"board": b, "age_s": round(now - ts), "heard": heard, "signal": signal, "up": up, "joins": joins})
+        evs = c.execute("SELECT ts, board, kind, text FROM lights_events WHERE kind != 'event' ORDER BY ts DESC LIMIT 30").fetchall()
+        wired = [n for n, t in targets.items() if t.get("layer") != "wifi"]
+        out = []
+        for ts, b, k, text in evs:
+            lossy = []
+            if wired:
+                q = "SELECT DISTINCT name FROM pings WHERE lost>0 AND ts BETWEEN ? AND ? AND name IN (%s)" % ",".join("?" * len(wired))
+                lossy = [r[0] for r in c.execute(q, [ts - 120, ts + 60] + wired).fetchall()]
+            out.append({"ts": ts, "board": b, "kind": k, "text": text, "network_loss": lossy})
+    return jsonify(state=lights_state, boards=sorted(boards, key=lambda x: x["board"]), events=out)
+
+
 def need_token():
     if ACTION_TOKEN and request.headers.get("X-Token") != ACTION_TOKEN:
         return jsonify(error="bad or missing token"), 403
@@ -214,7 +319,15 @@ def api_history():
         beats = c.execute("SELECT ts, rssi FROM beats WHERE name=? AND ts>=? ORDER BY ts",
                           (name, since)).fetchall()
         notes = c.execute("SELECT ts, text FROM notes WHERE ts>=? ORDER BY ts", (since,)).fetchall()
-    return jsonify(pings=pings, beats=beats, notes=notes)
+        board = board_for(targets[name]) if name in targets else (devices[name]["label"].lower() if name in devices else None)
+        names = [r[0] for r in c.execute("SELECT DISTINCT board FROM lights").fetchall()]
+        mine = [n for n in names if n.lower() == board] if board else []
+        lev = c.execute("SELECT ts, board, text FROM lights_events WHERE kind != 'event' AND ts>=? ORDER BY ts", (since,)).fetchall()
+        if targets.get(name, {}).get("layer") == "wifi" or name in devices:
+            lev = [e for e in lev if e[1] in mine]  # a WiFi chart shows only its own board's events
+        signal = [r for n in mine for r in c.execute(
+            "SELECT ts, signal FROM lights WHERE board=? AND ts>=? AND signal IS NOT NULL ORDER BY ts", (n, since))]
+    return jsonify(pings=pings, beats=beats, notes=notes, lights=lev, signal=signal)
 
 
 @app.route("/api/heartbeat/<name>", methods=["GET", "POST"])
@@ -313,6 +426,7 @@ def start():
     for name in targets:
         threading.Thread(target=monitor, args=(name,), daemon=True).start()
     threading.Thread(target=prune, daemon=True).start()
+    threading.Thread(target=lights_poll, daemon=True).start()
 
 
 start()
