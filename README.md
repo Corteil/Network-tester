@@ -88,6 +88,10 @@ What sends an alert: a layer's checks staying down for 30 s (one message per lay
 the same layer coming back (with how long it was down), a lights board going offline and coming back.
 Flapping boards send at most one "offline" message per 5 minutes.
 
+**Choose what you get** (the "What to alert about" tick boxes): alert types (recoveries, lights offline/online,
+lights rejoined WiFi and restarted - the last two are off by default because they can be noisy), whole layers
+(WAN / LAN / WiFi), each individual check, and each lights board. Changes apply straight away.
+
 **Mute / quiet hours** (on the dashboard): mute for 1 h, 8 h or until 07:00, or set quiet hours (start,
 end, days; windows past midnight belong to the day they start). Alerts raised while muted or quiet are
 kept on the page and sent as one summary when it ends. Settings are stored in the database, so they

@@ -78,6 +78,8 @@
     </div>
     <div class="ctl" id="qDays" style="align-items:center"></div>
     <div class="ctl"><button id="qSave">Save schedule</button></div>
+    <div class="sub" style="margin-top:10px">What to alert about</div>
+    <div id="aOpts"></div>
     <div class="notes" id="aRecent"></div>
   </div>
 
@@ -245,6 +247,19 @@ async function loadAlerts() {
   if (!editing) {
     $('qOn').checked = d.schedule.enabled; $('qStart').value = d.schedule.start; $('qEnd').value = d.schedule.end;
     [...$('qDays').querySelectorAll('input')].forEach(i => i.checked = d.schedule.days.includes(+i.value));
+  }
+  const sig = JSON.stringify(d.options);
+  if (sig !== loadAlerts.sig) {
+    loadAlerts.sig = sig;
+    const groups = {};
+    d.options.forEach(o => (groups[o.group] = groups[o.group] || []).push(o));
+    $('aOpts').replaceChildren(...Object.entries(groups).map(([g, list]) => el('div', {style:'margin:6px 0'},
+      el('div', {className:'sub'}, g),
+      ...list.map(o => {
+        const cb = el('input', {type:'checkbox', checked:o.on});
+        cb.onchange = async () => { await api('/api/alerts/prefs', {method:'POST', body:JSON.stringify({changes:{[o.key]:cb.checked}})}); loadAlerts(); };
+        return el('label', {style:'display:block;padding:3px 0'}, cb, ' ' + o.label);
+      }))));
   }
   const rows = d.recent.map(([ts, title, text, status]) => el('div', {},
     new Date(ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + title + '  [' + status + ']'));

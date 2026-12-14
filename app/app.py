@@ -314,9 +314,33 @@ def api_lights():
     return jsonify(state=lights_state, boards=sorted(boards, key=lambda x: x["board"]), events=out)
 
 
+def alert_catalog():
+    """Everything that can have its alerts switched on or off."""
+    items = [("check:" + n, "%s (%s)" % (t.get("label", n), t["host"]), "Checks: " + t.get("layer", "wan").upper())
+             for n, t in targets.items()]
+    items += [("check:" + n, d["label"], "Checks: WIFI") for n, d in devices.items()]
+    with db() as c:
+        boards = [r[0] for r in c.execute("SELECT DISTINCT board FROM lights ORDER BY board").fetchall()]
+    items += [("board:" + b, b, "Lights boards") for b in boards]
+    return items
+
+
 @app.get("/api/alerts")
 def api_alerts():
-    return jsonify(alerts.summary())
+    return jsonify(alerts.summary(alert_catalog()))
+
+
+@app.post("/api/alerts/prefs")
+def api_alerts_prefs():
+    bad = need_token()
+    if bad:
+        return bad
+    changes = (request.get_json(silent=True) or {}).get("changes", {})
+    allowed = {o["key"] for o in alerts.options(alert_catalog())}
+    if not isinstance(changes, dict) or not set(changes) <= allowed:
+        return jsonify(error="unknown alert option"), 400
+    alerts.set_prefs(changes)
+    return jsonify(alerts.summary(alert_catalog()))
 
 
 @app.post("/api/alerts/mute")
@@ -331,7 +355,7 @@ def api_alerts_mute():
         alerts.mute(until_clock=b["until"])
     else:
         alerts.mute(minutes=max(0, min(int(b.get("minutes", 0)), 10080)))
-    return jsonify(alerts.summary())
+    return jsonify(alerts.summary(alert_catalog()))
 
 
 @app.post("/api/alerts/schedule")
@@ -346,7 +370,7 @@ def api_alerts_schedule():
     if not isinstance(days, list) or not all(isinstance(d, int) and 0 <= d <= 6 for d in days):
         return jsonify(error="days must be numbers 0-6"), 400
     alerts.set_schedule(b.get("enabled"), b["start"], b["end"], days)
-    return jsonify(alerts.summary())
+    return jsonify(alerts.summary(alert_catalog()))
 
 
 @app.post("/api/alerts/test")

@@ -16,6 +16,15 @@ ALERT_AFTER_S = 30     # a check must stay down this long before it is worth a m
 WARMUP_S = 60          # after startup, wait for the first results before alerting
 MAX_AGE_S = 86400      # give up on an unsent alert after a day
 COOLDOWN_S = 300       # one "board offline" message per board per this long
+# Alert choices stored as {key: bool}. Anything not stored is on, except these noisy extras.
+DEFAULT_PREFS = {"kind:rejoin": False, "kind:restart": False}
+KINDS = [("kind:recovery", "Messages when something comes back up", "Types of alert"),
+         ("kind:offline", "Lights board offline / back online", "Types of alert"),
+         ("kind:rejoin", "Lights board rejoined WiFi (can be noisy)", "Types of alert"),
+         ("kind:restart", "Lights board restarted", "Types of alert"),
+         ("layer:wan", "Internet (WAN) checks", "Layers"),
+         ("layer:lan", "Local network (LAN) checks", "Layers"),
+         ("layer:wifi", "WiFi device checks", "Layers")]
 DEFAULT_SCHEDULE = {"enabled": False, "start": "22:00", "end": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]}
 
 
@@ -79,6 +88,20 @@ class Alerts:
     def put(self, key, value):
         with self.db() as c:
             c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, str(value)))
+
+    def prefs(self):
+        try:
+            return json.loads(self.get("prefs", "{}"))
+        except ValueError:
+            return {}
+
+    def is_on(self, key):
+        return bool(self.prefs().get(key, DEFAULT_PREFS.get(key, True)))
+
+    def set_prefs(self, changes):
+        prefs = self.prefs()
+        prefs.update({k: bool(v) for k, v in changes.items()})
+        self.put("prefs", json.dumps(prefs))
 
     def schedule(self):
         try:
@@ -183,15 +206,18 @@ class Alerts:
     def check(self, st):
         """Called every few seconds with the dashboard status."""
         now = time.time()
-        down_now = {r["name"]: r for r in st["rows"] if r["state"] == "down"}
+        actual = {r["name"]: r for r in st["rows"] if r["state"] == "down"}
+        down_now = {n: r for n, r in actual.items() if self.is_on("check:" + n) and self.is_on("layer:" + r["layer"])}
         for name, r in down_now.items():
             self.down.setdefault(name, {"since": now, "alerted": False, "layer": r["layer"], "label": r.get("label") or name})
         back = []
         for name in list(self.down):
-            if name not in down_now:
-                e = self.down.pop(name)
-                if e["alerted"]:
-                    back.append(e | {"for": now - e["since"]})
+            if name in down_now:
+                continue
+            e = self.down.pop(name)     # recovered, or alerts for it were switched off
+            wanted = self.is_on("check:" + name) and self.is_on("layer:" + e["layer"]) and self.is_on("kind:recovery")
+            if name not in actual and e["alerted"] and wanted:
+                back.append(e | {"for": now - e["since"]})
         if now - self.started < WARMUP_S:
             return
         fresh = {}
@@ -214,7 +240,15 @@ class Alerts:
         if ts < self.started - 60:
             return                              # old log lines read at startup
         now = time.time()
-        if kind == "offline":
+        gate = {"offline": "kind:offline", "online": "kind:offline", "rejoin": "kind:rejoin", "restart": "kind:restart"}.get(kind)
+        if gate is None or not self.is_on(gate) or not self.is_on("board:" + board):
+            return
+        if kind in ("rejoin", "restart"):
+            if now - self.last.get(kind + ":" + board, 0) < COOLDOWN_S:
+                return
+            self.last[kind + ":" + board] = now
+            self.raise_alert("Lights: %s %s" % (board, text.split(" (")[0]), "%s %s." % (board, text), "low", "bulb")
+        elif kind == "offline":
             if now - self.last.get("off:" + board, 0) < COOLDOWN_S:
                 return
             self.last["off:" + board] = now
@@ -245,9 +279,14 @@ class Alerts:
         threading.Thread(target=sender, daemon=True).start()
         threading.Thread(target=watcher, daemon=True).start()
 
-    def summary(self):
+    def options(self, catalog):
+        prefs = self.prefs()
+        return [{"key": k, "label": label, "group": group, "on": bool(prefs.get(k, DEFAULT_PREFS.get(k, True)))}
+                for k, label, group in KINDS + list(catalog)]
+
+    def summary(self, catalog=()):
         mode, until = self.mode()
         with self.db() as c:
             recent = c.execute("SELECT ts, title, text, status FROM alerts ORDER BY ts DESC LIMIT 15").fetchall()
         return {"configured": bool(self.topic), "mode": mode, "mute_until": until, "schedule": self.schedule(),
-                "recent": recent}
+                "recent": recent, "options": self.options(catalog)}

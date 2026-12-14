@@ -153,6 +153,57 @@ class Flow(unittest.TestCase):
         self.a.send_pending()
         self.assertEqual([g[1] for g in Ntfy.got], ["Lights: Plasma1 offline", "Lights: Plasma1 back"])
 
+    def settle(self, st):
+        self.a.check(st)
+        for e in self.a.down.values():
+            e["since"] -= 120
+        self.a.check(st)
+
+    def test_switched_off_check_and_layer_send_nothing(self):
+        self.a.set_prefs({"check:a": False})
+        self.settle(self.status(a=("wan", "down"), r=("lan", "down")))
+        self.assertEqual([r for r in self.statuses()], ["queued"])      # only the LAN one
+        self.a.send_pending()
+        self.assertEqual([g[1] for g in Ntfy.got], ["Network: LAN down"])
+        self.a.set_prefs({"layer:lan": False})
+        Ntfy.got.clear()
+        self.a.check(self.status(a=("wan", "ok"), r=("lan", "ok")))      # LAN recovers while switched off
+        self.a.send_pending()
+        self.assertEqual(Ntfy.got, [])
+
+    def test_recovery_messages_can_be_switched_off(self):
+        self.a.set_prefs({"kind:recovery": False})
+        self.settle(self.status(a=("wan", "down")))
+        self.a.check(self.status(a=("wan", "ok")))
+        self.assertEqual(self.statuses(), ["queued"])                    # the down alert only
+
+    def test_switching_off_while_down_is_silent(self):
+        self.settle(self.status(a=("wan", "down")))
+        self.a.set_prefs({"check:a": False})
+        self.a.check(self.status(a=("wan", "down")))
+        self.a.check(self.status(a=("wan", "ok")))
+        self.assertEqual(self.statuses(), ["queued"])
+
+    def test_lights_choices(self):
+        now = time.time()
+        self.a.lights_event(now, "Plasma1", "rejoin", "rejoined WiFi (1 time)")   # extras are off by default
+        self.assertEqual(self.statuses(), [])
+        self.a.set_prefs({"kind:rejoin": True})
+        self.a.lights_event(now, "Plasma1", "rejoin", "rejoined WiFi (1 time)")
+        self.a.lights_event(now, "Plasma1", "rejoin", "rejoined WiFi (1 time)")   # cooldown
+        self.assertEqual(self.statuses(), ["queued"])
+        self.a.set_prefs({"board:Plasma2": False})
+        self.a.lights_event(now, "Plasma2", "offline", "went offline")
+        self.assertEqual(self.statuses(), ["queued"])
+        self.a.set_prefs({"kind:offline": False})
+        self.a.lights_event(now, "Plasma3", "offline", "went offline")
+        self.assertEqual(self.statuses(), ["queued"])
+
+    def test_options_list(self):
+        opts = {o["key"]: o["on"] for o in self.a.options([("check:a", "A", "Checks: WAN")])}
+        self.assertTrue(opts["check:a"] and opts["kind:recovery"])
+        self.assertFalse(opts["kind:rejoin"])
+
     def test_test_alert(self):
         self.assertEqual(self.a.send_test(), "sent")
         self.assertEqual(Ntfy.got[0][0], "/secret-topic")
