@@ -76,6 +76,32 @@ on the charts, next to your own logged changes.
 - Offline/online events are exact; rejoin and restart events come from the once-a-minute health lines, so they are accurate to about a minute.
 - The lights log is read only; nothing is written to the lights app.
 
+## Phone alerts (ntfy)
+
+1. Install the **ntfy** app on your phone (Android or iOS).
+2. Pick an unguessable topic: `echo "netmon-$(openssl rand -hex 6)"`. Put it in `.env` as `NTFY_TOPIC`
+   (anyone who knows the topic can read the alerts, so treat it like a password), then
+   `docker compose up -d`. In the app, subscribe to the same topic.
+3. On the dashboard press **Send test**.
+
+What sends an alert: a layer's checks staying down for 30 s (one message per layer, with the diagnosis),
+the same layer coming back (with how long it was down), a lights board going offline and coming back.
+Flapping boards send at most one "offline" message per 5 minutes.
+
+**Mute / quiet hours** (on the dashboard): mute for 1 h, 8 h or until 07:00, or set quiet hours (start,
+end, days; windows past midnight belong to the day they start). Alerts raised while muted or quiet are
+kept on the page and sent as one summary when it ends. Settings are stored in the database, so they
+survive restarts.
+
+**Limits**
+- Phone alerts use the internet. If the home line is down, the message is queued and arrives when it is
+  back, labelled with the time it happened. For an instant "internet is down" message you need a second
+  route out (e.g. a phone hotspot or 4G dongle on the Pi).
+- Away from home you get alerts anywhere, but the dashboard page is only reachable on the home network.
+  Use Tailscale on the Pi and phone to reach it, never port forwarding, and set `ACTION_TOKEN` first.
+
+Tests: `python3 -m unittest discover -s tests`
+
 ## Dashboard settings
 
 - `ACTION_TOKEN` in `.env` (optional): password for the control buttons. The page asks once per browser.

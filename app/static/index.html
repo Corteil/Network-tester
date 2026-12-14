@@ -60,6 +60,27 @@
     <div class="notes" id="lEvents"></div>
   </div>
 
+  <h2>Phone alerts</h2>
+  <div class="card">
+    <div id="aState" style="font-weight:600"></div>
+    <div class="sub" id="aWarn"></div>
+    <div class="ctl" style="margin-top:8px">
+      <button id="m1">Mute 1 h</button>
+      <button id="m8">Mute 8 h</button>
+      <button id="mMorning">Mute until 07:00</button>
+      <button id="mOff">Unmute</button>
+      <button id="aTest">Send test</button>
+    </div>
+    <div class="sub" style="margin-top:6px">Quiet hours (no alerts; one summary is sent afterwards)</div>
+    <div class="ctl" style="margin-top:4px;align-items:center">
+      <label><input type="checkbox" id="qOn"> On</label>
+      <input type="time" id="qStart" value="22:00"> to <input type="time" id="qEnd" value="07:00">
+    </div>
+    <div class="ctl" id="qDays" style="align-items:center"></div>
+    <div class="ctl"><button id="qSave">Save schedule</button></div>
+    <div class="notes" id="aRecent"></div>
+  </div>
+
   <h2>Controls</h2>
   <div class="card">
     <div class="ctl">
@@ -210,6 +231,41 @@ async function loadLights() {
   if (!d.events.length) $('lEvents').replaceChildren(el('div', {className:'sub'}, 'No disconnects, rejoins or restarts logged yet.'));
 }
 
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+DAYS.forEach((d, i) => $('qDays').append(el('label', {}, el('input', {type:'checkbox', value:i, checked:true}), ' ' + d + '  ')));
+let editing = false;
+
+async function loadAlerts() {
+  let d;
+  try { d = await (await fetch('/api/alerts')).json(); } catch (e) { return; }
+  const t = ts => new Date(ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  $('aState').textContent = d.mode === 'muted' ? 'Muted until ' + t(d.mute_until)
+    : d.mode === 'quiet' ? 'Quiet hours (' + d.schedule.start + ' to ' + d.schedule.end + '): alerts held back' : 'Alerts on';
+  $('aWarn').textContent = d.configured ? '' : 'No phone set up yet: alerts are only listed below. Set NTFY_TOPIC in .env.';
+  if (!editing) {
+    $('qOn').checked = d.schedule.enabled; $('qStart').value = d.schedule.start; $('qEnd').value = d.schedule.end;
+    [...$('qDays').querySelectorAll('input')].forEach(i => i.checked = d.schedule.days.includes(+i.value));
+  }
+  const rows = d.recent.map(([ts, title, text, status]) => el('div', {},
+    new Date(ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + title + '  [' + status + ']'));
+  $('aRecent').replaceChildren(...(rows.length ? rows : [el('div', {className:'sub'}, 'No alerts yet.')]));
+}
+['qOn', 'qStart', 'qEnd'].forEach(id => $(id).onchange = () => editing = true);
+$('qDays').onchange = () => editing = true;
+const mute = async body => { await api('/api/alerts/mute', {method:'POST', body:JSON.stringify(body)}); loadAlerts(); };
+$('m1').onclick = () => mute({minutes:60});
+$('m8').onclick = () => mute({minutes:480});
+$('mMorning').onclick = () => mute({until:'07:00'});
+$('mOff').onclick = () => mute({minutes:0});
+$('aTest').onclick = async () => { const r = await api('/api/alerts/test', {method:'POST'}); alert('Test alert: ' + r.result); loadAlerts(); };
+$('qSave').onclick = async () => {
+  const days = [...$('qDays').querySelectorAll('input')].filter(i => i.checked).map(i => +i.value);
+  const r = await api('/api/alerts/schedule', {method:'POST', body:JSON.stringify(
+    {enabled:$('qOn').checked, start:$('qStart').value, end:$('qEnd').value, days})});
+  if (r.error) alert(r.error);
+  editing = false; loadAlerts();
+};
+
 async function loadNotes() {
   const rows = await (await fetch('/api/notes')).json();
   $('notes').replaceChildren(...rows.map(([ts, text]) =>
@@ -282,8 +338,8 @@ async function drawChart() {
     ' · dashed = logged changes · purple = lights app offline/online/rejoin/restart' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') + (pts.length ? '' : ' · no history yet');
 }
 
-refresh(); loadNotes(); loadLights();
-setInterval(refresh, 5000); setInterval(loadLights, 30000);
+refresh(); loadNotes(); loadLights(); loadAlerts();
+setInterval(refresh, 5000); setInterval(loadLights, 30000); setInterval(loadAlerts, 15000);
 </script>
 </body>
 </html>

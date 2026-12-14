@@ -1,0 +1,162 @@
+"""Run:  python3 -m unittest discover -s tests   (from the repo root)"""
+import http.server
+import os
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app"))
+import alerts as A  # noqa: E402
+
+
+class Ntfy(http.server.BaseHTTPRequestHandler):
+    got = []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        Ntfy.got.append((self.path, self.headers.get("Title"), self.headers.get("Priority"), body))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *a):
+        pass
+
+
+def tm(wday_name, hhmm):
+    """A struct_time on a given weekday (2026-12-14 is a Monday) at HH:MM."""
+    day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].index(wday_name)
+    return time.strptime("2026-12-%02d %s" % (14 + day, hhmm), "%Y-%m-%d %H:%M")
+
+
+class Schedule(unittest.TestCase):
+    night = {"start": "22:00", "end": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]}
+
+    def test_overnight_window(self):
+        self.assertTrue(A.in_window(tm("Mon", "23:30"), self.night))
+        self.assertTrue(A.in_window(tm("Tue", "06:59"), self.night))
+        self.assertFalse(A.in_window(tm("Tue", "07:00"), self.night))
+        self.assertFalse(A.in_window(tm("Mon", "12:00"), self.night))
+
+    def test_window_belongs_to_the_day_it_starts(self):
+        weekdays = dict(self.night, days=[0, 1, 2, 3, 4])      # Mon-Fri nights
+        self.assertTrue(A.in_window(tm("Sat", "03:00"), weekdays))   # Friday night's tail
+        self.assertFalse(A.in_window(tm("Sat", "23:00"), weekdays))
+        self.assertFalse(A.in_window(tm("Mon", "03:00"), weekdays))  # Sunday night: not included
+
+    def test_daytime_window_and_empty(self):
+        day = {"start": "09:00", "end": "17:00", "days": [0]}
+        self.assertTrue(A.in_window(tm("Mon", "09:00"), day))
+        self.assertFalse(A.in_window(tm("Mon", "17:00"), day))
+        self.assertFalse(A.in_window(tm("Mon", "10:00"), dict(day, start="10:00", end="10:00")))
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        path = os.path.join(self.dir.name, "t.db")
+        self.db = lambda: sqlite3.connect(path, timeout=10)
+        Ntfy.got.clear()
+        self.srv = http.server.HTTPServer(("127.0.0.1", 0), Ntfy)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d" % self.srv.server_port
+        self.a = A.Alerts(self.db, self.url, "secret-topic")
+        self.a.started -= 1000          # past the warm-up
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.dir.cleanup()
+
+    def status(self, **states):
+        rows = [{"name": n, "label": n, "layer": lay, "state": st} for n, (lay, st) in states.items()]
+        return {"rows": rows, "diagnosis": "Internet is down but the local network is fine."}
+
+    def statuses(self):
+        with self.db() as c:
+            return [r[0] for r in c.execute("SELECT status FROM alerts ORDER BY ts, rowid")]
+
+    def test_layer_alert_is_grouped_and_recovery_reports_duration(self):
+        down = self.status(a=("wan", "down"), b=("wan", "down"), r=("lan", "ok"))
+        self.a.check(down)                                  # first seen: too soon to alert
+        self.assertEqual(self.statuses(), [])
+        for e in self.a.down.values():
+            e["since"] -= 120
+        self.a.check(down)
+        self.assertEqual(self.statuses(), ["queued"])       # one message for two WAN checks
+        self.a.check(down)
+        self.assertEqual(self.statuses(), ["queued"])       # and not repeated
+        self.a.check(self.status(a=("wan", "ok"), b=("wan", "ok"), r=("lan", "ok")))
+        self.assertEqual(self.statuses(), ["queued", "queued"])
+        self.a.send_pending()
+        self.assertEqual([g[1] for g in Ntfy.got], ["Network: WAN down", "Network: WAN back"])
+        self.assertEqual(Ntfy.got[0][2], "high")
+        self.assertIn("down 2 min", Ntfy.got[1][3])
+
+    def test_short_blip_sends_nothing(self):
+        self.a.check(self.status(a=("wan", "down")))
+        self.a.check(self.status(a=("wan", "ok")))
+        self.assertEqual(self.statuses(), [])
+
+    def test_mute_holds_alerts_then_one_summary(self):
+        self.a.mute(minutes=60)
+        self.a.raise_alert("One", "x")
+        self.a.raise_alert("Two", "y")
+        self.a.send_pending()
+        self.assertEqual(Ntfy.got, [])
+        self.assertEqual(self.statuses(), ["muted", "muted"])
+        self.a.mute(minutes=0)
+        self.a.send_pending()
+        self.a.send_pending()
+        self.assertEqual(len(Ntfy.got), 1)
+        self.assertIn("2 alerts", Ntfy.got[0][1])
+        self.assertIn("One", Ntfy.got[0][3])
+        self.assertEqual(self.statuses(), ["digested", "digested", "sent"])
+
+    def test_quiet_hours(self):
+        self.a.set_schedule(True, "00:00", "23:59", [0, 1, 2, 3, 4, 5, 6])
+        self.assertEqual(self.a.mode()[0], "quiet")
+        self.a.raise_alert("Night", "x")
+        self.assertEqual(self.statuses(), ["muted"])
+        self.a.set_schedule(False, "00:00", "23:59", [0])
+        self.assertEqual(self.a.mode()[0], "on")
+
+    def test_internet_down_keeps_alert_until_it_can_be_sent(self):
+        working = self.a.url
+        self.a.url = "http://127.0.0.1:1"                   # nothing listening
+        self.a.raise_alert("Down", "x")
+        self.a.send_pending()
+        self.assertEqual(self.statuses(), ["queued"])
+        self.a.url = working
+        with self.db() as c:
+            c.execute("UPDATE alerts SET ts = ts - 300")     # it happened a while ago
+        self.a.send_pending()
+        self.assertEqual(self.statuses(), ["sent"])
+        self.assertIn("(happened at", Ntfy.got[0][3])
+
+    def test_no_topic_logs_only(self):
+        a = A.Alerts(self.db, self.url, "")
+        a.raise_alert("Down", "x")
+        a.send_pending()
+        self.assertEqual(self.statuses()[-1], "logged")
+        self.assertEqual(Ntfy.got, [])
+
+    def test_lights_events(self):
+        now = time.time()
+        self.a.lights_event(now, "Plasma1", "offline", "went offline")
+        self.a.lights_event(now, "Plasma1", "offline", "went offline")          # cooldown: ignored
+        self.a.lights_event(now, "Plasma2", "online", "back online")           # never alerted offline: ignored
+        self.a.lights_event(now - 5000, "Plasma3", "offline", "went offline")   # old log line: ignored
+        self.a.lights_event(now, "Plasma1", "online", "back online after about 46 s")
+        self.a.send_pending()
+        self.assertEqual([g[1] for g in Ntfy.got], ["Lights: Plasma1 offline", "Lights: Plasma1 back"])
+
+    def test_test_alert(self):
+        self.assertEqual(self.a.send_test(), "sent")
+        self.assertEqual(Ntfy.got[0][0], "/secret-topic")
+
+
+if __name__ == "__main__":
+    unittest.main()

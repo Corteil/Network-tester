@@ -28,6 +28,9 @@ services:
       - SPEEDTEST_URL=http://speedtest-tracker
       - SPEEDTEST_TOKEN=${SPEEDTEST_TOKEN:-}
       - ACTION_TOKEN=${ACTION_TOKEN:-}
+      - NTFY_URL=${NTFY_URL:-https://ntfy.sh}
+      - NTFY_TOPIC=${NTFY_TOPIC:-}
+      - NTFY_TOKEN=${NTFY_TOKEN:-}
     volumes:
       - ./targets.toml:/config/targets.toml:ro
       - ${DATA_DIR:-/srv/netmon}/web:/data

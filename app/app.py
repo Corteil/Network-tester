@@ -19,11 +19,16 @@ import urllib.request
 
 from flask import Flask, jsonify, request, send_from_directory
 
+from alerts import Alerts, valid_hm
+
 CONFIG_FILE = os.environ.get("TARGETS_FILE", "/config/targets.toml")
 DB_FILE = os.environ.get("DB_FILE", "/data/netmon.db")
 SPEEDTEST_URL = os.environ.get("SPEEDTEST_URL", "")  # e.g. http://speedtest-tracker
 SPEEDTEST_TOKEN = os.environ.get("SPEEDTEST_TOKEN", "")
 ACTION_TOKEN = os.environ.get("ACTION_TOKEN", "")  # optional: required for POST actions
+NTFY_URL = os.environ.get("NTFY_URL", "https://ntfy.sh")
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")  # empty = alerts only shown on the page
+NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
 
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-:]*$")
 RTT_RE = re.compile(r"time[=<]([\d.]+)")
@@ -36,6 +41,7 @@ paused = threading.Event()
 cfg = {}
 targets = {}  # name -> dict
 devices = {}  # name -> dict
+alerts = None
 
 
 def load_config():
@@ -208,7 +214,12 @@ def num(x):
         return None
 
 
-def ingest_line(c, line):
+def add_event(c, out, ts, board, kind, text):
+    if c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, kind, text)).rowcount:
+        out.append((ts, board, kind, text))
+
+
+def ingest_line(c, line, out):
     m = LINE_RE.match(line)
     if not m:
         return
@@ -218,13 +229,13 @@ def ingest_line(c, line):
         c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, "", "event", text[:200]))
         off, on = OFFLINE_RE.match(text), ONLINE_RE.match(text)
         if off:
-            c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, off.group(1), "offline", "went offline"))
+            add_event(c, out, ts, off.group(1), "offline", "went offline")
         elif on:
             board = on.group(1)
             was = c.execute("SELECT ts FROM lights_events WHERE board=? AND kind='offline' AND ts<=? ORDER BY ts DESC LIMIT 1",
                             (board, ts)).fetchone()
             how = "back online after about %d s" % (ts - was[0] + GONE_S) if was else "back online"
-            c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, "online", how))
+            add_event(c, out, ts, board, "online", how)
         return
     if kind != "health":
         return
@@ -248,7 +259,7 @@ def ingest_line(c, line):
     if up is not None and p_up is not None and up < p_up - 5:
         ev.append(("restart", "restarted"))
     for k, t in ev:
-        c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, k, t))
+        add_event(c, out, ts, board, k, t)
 
 
 def lights_poll():
@@ -261,11 +272,13 @@ def lights_poll():
         try:
             with urllib.request.urlopen("%s/api/log?after=%d" % (url, after), timeout=10) as r:
                 d = json.load(r)
-            conn = db()
+            conn, new = db(), []
             with conn:
                 for line in sorted(d.get("lines", [])):
-                    ingest_line(conn, line)
+                    ingest_line(conn, line, new)
             conn.close()
+            for ev in new:  # after the transaction is closed, so the alert can write too
+                alerts.lights_event(*ev)
             after = d.get("next", after)
             lights_state.update(ok=True, error=None, checked=time.time(), board=d.get("board"))
         except urllib.error.HTTPError as e:
@@ -300,6 +313,48 @@ def api_lights():
             out.append({"ts": ts, "board": b, "kind": k, "text": text, "network_loss": lossy})
     return jsonify(state=lights_state, boards=sorted(boards, key=lambda x: x["board"]), events=out)
 
+
+@app.get("/api/alerts")
+def api_alerts():
+    return jsonify(alerts.summary())
+
+
+@app.post("/api/alerts/mute")
+def api_alerts_mute():
+    bad = need_token()
+    if bad:
+        return bad
+    b = request.get_json(silent=True) or {}
+    if b.get("until"):
+        if not valid_hm(b["until"]):
+            return jsonify(error="until must be HH:MM"), 400
+        alerts.mute(until_clock=b["until"])
+    else:
+        alerts.mute(minutes=max(0, min(int(b.get("minutes", 0)), 10080)))
+    return jsonify(alerts.summary())
+
+
+@app.post("/api/alerts/schedule")
+def api_alerts_schedule():
+    bad = need_token()
+    if bad:
+        return bad
+    b = request.get_json(silent=True) or {}
+    days = b.get("days", [])
+    if not (valid_hm(b.get("start")) and valid_hm(b.get("end"))):
+        return jsonify(error="times must be HH:MM"), 400
+    if not isinstance(days, list) or not all(isinstance(d, int) and 0 <= d <= 6 for d in days):
+        return jsonify(error="days must be numbers 0-6"), 400
+    alerts.set_schedule(b.get("enabled"), b["start"], b["end"], days)
+    return jsonify(alerts.summary())
+
+
+@app.post("/api/alerts/test")
+def api_alerts_test():
+    bad = need_token()
+    if bad:
+        return bad
+    return jsonify(result=alerts.send_test())
 
 def need_token():
     if ACTION_TOKEN and request.headers.get("X-Token") != ACTION_TOKEN:
@@ -424,9 +479,10 @@ def api_speedtest():
 
 
 def start():
-    global cfg
+    global cfg, alerts
     cfg = load_config()
     init_db()
+    alerts = Alerts(db, NTFY_URL, NTFY_TOPIC, NTFY_TOKEN)
     for t in cfg.get("target", []):
         targets[t["name"]] = {**t, "recent": collections.deque(maxlen=RECENT)}
     for d in cfg.get("device", []):
@@ -436,6 +492,7 @@ def start():
         threading.Thread(target=monitor, args=(name,), daemon=True).start()
     threading.Thread(target=prune, daemon=True).start()
     threading.Thread(target=lights_poll, daemon=True).start()
+    alerts.start(build_status)
 
 
 start()
