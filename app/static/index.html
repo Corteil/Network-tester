@@ -137,8 +137,12 @@ async function api(path, opts) {
   if (o.body) o.headers['Content-Type'] = 'application/json';
   let r = await fetch(path, o);
   if (r.status === 403) {
-    const t = prompt('Action token:');
-    if (t) { localStorage.setItem('token', t); o.headers['X-Token'] = t; r = await fetch(path, o); }
+    // A wrong saved password would otherwise fail every button silently: forget it and ask again.
+    localStorage.removeItem('token');
+    const t = prompt('Password for the controls (ACTION_TOKEN in .env):');
+    if (t) { o.headers['X-Token'] = t; r = await fetch(path, o); }
+    if (r.status === 403) return {error: t ? 'wrong password' : 'password needed'};
+    localStorage.setItem('token', t);
   }
   return r.json();
 }
@@ -272,7 +276,7 @@ $('m1').onclick = () => mute({minutes:60});
 $('m8').onclick = () => mute({minutes:480});
 $('mMorning').onclick = () => mute({until:'07:00'});
 $('mOff').onclick = () => mute({minutes:0});
-$('aTest').onclick = async () => { const r = await api('/api/alerts/test', {method:'POST'}); alert('Test alert: ' + r.result); loadAlerts(); };
+$('aTest').onclick = async () => { const r = await api('/api/alerts/test', {method:'POST'}); alert('Test alert: ' + (r.error || r.result)); loadAlerts(); };
 $('qSave').onclick = async () => {
   const days = [...$('qDays').querySelectorAll('input')].filter(i => i.checked).map(i => +i.value);
   const r = await api('/api/alerts/schedule', {method:'POST', body:JSON.stringify(

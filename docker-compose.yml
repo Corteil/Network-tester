@@ -75,6 +75,7 @@ services:
       - APP_URL=http://xmas-pi.local:8082
       - DB_CONNECTION=sqlite
       - DISPLAY_TIMEZONE=${TZ:-Europe/London}
+      - APP_TIMEZONE=${TZ:-Europe/London}   # the schedule runs in this zone (default UTC)
       # Runs at 03:30, 09:30 and 15:30 - away from the evening lights/Alexa use.
       - SPEEDTEST_SCHEDULE=${SPEEDTEST_SCHEDULE:-30 3,9,15 * * *}
     volumes:
