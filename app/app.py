@@ -167,6 +167,14 @@ def diagnose(layers, rows):
     down = [r["name"] for r in rows if r["state"] == "down" and r["layer"] == "wifi"]
     if s.get("lan") == "down" and s.get("wan") == "down":
         return "bad", "Router or LAN unreachable (or xmas-pi itself is offline). Check router power and cabling."
+    # The ISP's hub sits between the router and the internet. When it is the one not answering and
+    # the router/Decos are fine, blame the hub, not the local network (seen when the hub rebooted).
+    lan_fine = s.get("lan", "ok") == "ok"
+    if s.get("hub") == "down" and lan_fine:
+        return "bad", "The ISP hub is not answering but the router and Decos are fine: the hub is restarting, " \
+                      "switched off, or its cable to the router is out. No internet until it is back."
+    if s.get("hub") == "degraded" and lan_fine:
+        return "warn", "The ISP hub is dropping packets while the router and Decos are fine: check the hub and its cable."
     if s.get("wan") in ("down", "degraded") and s.get("lan") == "ok":
         word = "down" if s["wan"] == "down" else "dropping packets"
         return "bad" if s["wan"] == "down" else "warn", \

@@ -23,6 +23,7 @@ KINDS = [("kind:recovery", "Messages when something comes back up", "Types of al
          ("kind:rejoin", "Lights board rejoined WiFi (can be noisy)", "Types of alert"),
          ("kind:restart", "Lights board restarted", "Types of alert"),
          ("layer:wan", "Internet (WAN) checks", "Layers"),
+         ("layer:hub", "ISP hub checks", "Layers"),
          ("layer:lan", "Local network (LAN) checks", "Layers"),
          ("layer:wifi", "WiFi device checks", "Layers")]
 DEFAULT_SCHEDULE = {"enabled": False, "start": "22:00", "end": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]}
@@ -228,7 +229,7 @@ class Alerts:
         for layer, items in fresh.items():
             names = ", ".join(e["label"] for e in items)
             self.raise_alert("Network: %s down" % layer.upper(), "Down: %s.\n%s" % (names, st["diagnosis"]),
-                             "high" if layer in ("wan", "lan") else "default", "rotating_light" if layer != "wifi" else "warning")
+                             "high" if layer in ("wan", "hub", "lan") else "default", "rotating_light" if layer != "wifi" else "warning")
         gone = {}
         for e in back:
             gone.setdefault(e["layer"], []).append(e)

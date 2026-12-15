@@ -17,7 +17,8 @@ interval_s = 5          # seconds between pings per target
 [lights]
 url = "http://host.docker.internal"
 
-# layer = wan | lan | wifi
+# layer = wan | hub | lan | wifi   (hub = the ISP's box between your router and the internet,
+#   e.g. a Virgin hub in router mode at 192.168.0.1; it gets its own diagnosis and alerts)
 # For wifi targets, `board` is the board's name in the lights app (defaults to the label).
 [[target]]
 name = "cloudflare"
