@@ -9,9 +9,17 @@
 #
 # Data lives in DATA_DIR (outside the repo) so a git pull never touches history.
 
+# Container logs are capped (the default json-file log grows forever, which on an SD card adds up).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "2"
+
 services:
   # The one page to open: live status, diagnosis, history, controls, links to the rest.
   netmon-web:
+    logging: *logging
     build: ./app
     container_name: netmon-web
     restart: unless-stopped
@@ -31,11 +39,14 @@ services:
       - NTFY_URL=${NTFY_URL:-https://ntfy.sh}
       - NTFY_TOPIC=${NTFY_TOPIC:-}
       - NTFY_TOKEN=${NTFY_TOKEN:-}
+      - KEEP_DAYS=${KEEP_DAYS:-90}
+      - HUB_KEEP_DAYS=${HUB_KEEP_DAYS:-365}
     volumes:
       - ./targets.toml:/config/targets.toml:ro
       - ${DATA_DIR:-/srv/netmon}/web:/data
 
   uptime-kuma:
+    logging: *logging
     image: louislam/uptime-kuma:2   # v1 is end of life (no security fixes); v2 migrates a v1 database on first start
     container_name: uptime-kuma
     restart: unless-stopped
@@ -47,6 +58,7 @@ services:
       - TZ=${TZ:-Europe/London}
 
   smokeping:
+    logging: *logging
     image: lscr.io/linuxserver/smokeping:latest
     container_name: smokeping
     restart: unless-stopped
@@ -62,6 +74,7 @@ services:
       - ${DATA_DIR:-/srv/netmon}/smokeping/data:/data
 
   speedtest-tracker:
+    logging: *logging
     image: lscr.io/linuxserver/speedtest-tracker:latest
     container_name: speedtest-tracker
     restart: unless-stopped

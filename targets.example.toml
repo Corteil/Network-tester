@@ -17,6 +17,13 @@ interval_s = 5          # seconds between pings per target
 [lights]
 url = "http://host.docker.internal"
 
+# Virgin Media Hub 3 cable line status (signal levels, errors, the hub's own fault log), read every
+# interval_s from its status page without a login. 192.168.100.1 works in modem and router mode.
+# Remove this section if you have a different modem.
+[hub]
+url = "http://192.168.100.1"
+interval_s = 300
+
 # layer = wan | hub | lan | wifi   (hub = the ISP's box between your router and the internet,
 #   e.g. a Virgin hub in router mode at 192.168.0.1; it gets its own diagnosis and alerts)
 # For wifi targets, `board` is the board's name in the lights app (defaults to the label).

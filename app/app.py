@@ -20,6 +20,7 @@ import urllib.request
 from flask import Flask, jsonify, request, send_from_directory
 
 from alerts import Alerts, valid_hm
+import hub
 
 CONFIG_FILE = os.environ.get("TARGETS_FILE", "/config/targets.toml")
 DB_FILE = os.environ.get("DB_FILE", "/data/netmon.db")
@@ -33,6 +34,12 @@ NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-:]*$")
 RTT_RE = re.compile(r"time[=<]([\d.]+)")
 RECENT = 720  # samples kept in memory per target
+# How long history is kept. Pings and lights health are one row per target/board per minute, so 90 days
+# is ~2 M rows (~100 MB): enough to compare before/after a router change weeks later. Hub readings are
+# one row per 5 min. Events, alerts and notes are small and kept for good.
+KEEP_DAYS = int(os.environ.get("KEEP_DAYS", 90))
+HUB_KEEP_DAYS = int(os.environ.get("HUB_KEEP_DAYS", 365))
+CHART_POINTS = 1500  # long chart ranges are averaged down to about this many points (phones stay fast)
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 lock = threading.Lock()
@@ -70,6 +77,8 @@ def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS notes (ts INTEGER, text TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS lights (ts INTEGER, board TEXT, heard REAL, signal REAL, up REAL, joins INTEGER,"
                   " UNIQUE(ts, board))")
+        c.execute("CREATE TABLE IF NOT EXISTS hub (ts INTEGER PRIMARY KEY, data TEXT)")   # data = hub.summary() as JSON
+        c.execute("CREATE TABLE IF NOT EXISTS hub_events (ts INTEGER, prio INTEGER, text TEXT, UNIQUE(ts, text))")
         c.execute("CREATE TABLE IF NOT EXISTS lights_events (ts INTEGER, board TEXT, kind TEXT, text TEXT,"
                   " UNIQUE(ts, board, kind, text))")
 
@@ -124,10 +133,13 @@ def monitor(name):
 
 def prune():
     while True:
-        cutoff = int(time.time()) - 14 * 86400
+        now = int(time.time())
+        cutoff = now - KEEP_DAYS * 86400
         with db() as c:
             c.execute("DELETE FROM pings WHERE ts < ?", (cutoff,))
             c.execute("DELETE FROM beats WHERE ts < ?", (cutoff,))
+            c.execute("DELETE FROM lights WHERE ts < ?", (cutoff,))
+            c.execute("DELETE FROM hub WHERE ts < ?", (now - HUB_KEEP_DAYS * 86400,))
         time.sleep(3600)
 
 
@@ -297,6 +309,61 @@ def lights_poll():
         time.sleep(30)
 
 
+# ---- the Virgin hub's own line status (cable signal levels and its event log) -----------------
+hub_state = {"ok": None, "error": "not polled yet", "checked": None}
+
+
+def hub_poll():
+    conf = cfg.get("hub", {})
+    url = conf.get("url", "").rstrip("/")
+    if not url:
+        hub_state.update(ok=None, error="no [hub] url in targets.toml")
+        return
+    every = max(60, int(conf.get("interval_s", 300)))
+    while True:
+        try:
+            with urllib.request.urlopen(url + hub.STATUS_PATH, timeout=15) as r:
+                raw = json.load(r)
+            s = hub.summary(raw)
+            if not s["ds_n"] and not s["us_n"]:
+                raise ValueError("the hub answered but gave no channel data (different hub model or firmware?)")
+            with db() as c:
+                c.execute("INSERT OR REPLACE INTO hub VALUES (?,?)", (int(time.time()), json.dumps(s)))
+                c.executemany("INSERT OR IGNORE INTO hub_events VALUES (?,?,?)", hub.events(raw))
+            hub_state.update(ok=True, error=None, checked=time.time())
+        except urllib.error.HTTPError as e:
+            hub_state.update(ok=False, checked=time.time(), error="the hub said HTTP %d" % e.code)
+        except Exception as e:  # unreachable, bad JSON, ...
+            hub_state.update(ok=False, checked=time.time(), error=str(e))
+        time.sleep(every)
+
+
+@app.get("/api/hub")
+def api_hub():
+    now = int(time.time())
+    hours = min(HUB_KEEP_DAYS * 24, max(1, int(request.args.get("hours", 24))))
+    with db() as c:
+        rows = [(ts, json.loads(d)) for ts, d in
+                c.execute("SELECT ts, data FROM hub WHERE ts >= ? ORDER BY ts", (now - hours * 3600,))]
+        last = c.execute("SELECT ts, data FROM hub ORDER BY ts DESC LIMIT 1").fetchone()
+        evs = c.execute("SELECT ts, prio, text FROM hub_events ORDER BY ts DESC LIMIT 40").fetchall()
+        faults = c.execute("SELECT COUNT(*) FROM hub_events WHERE prio <= ? AND ts >= ?",
+                           (hub.FAULT_PRIORITY, now - hours * 3600)).fetchone()[0]
+        kept = c.execute("SELECT COUNT(*), MIN(ts) FROM hub_events WHERE prio <= ?", (hub.FAULT_PRIORITY,)).fetchone()
+    latest = None
+    if last:
+        latest = {"ts": last[0], **json.loads(last[1])}
+        latest["verdict"] = hub.judge(latest)
+        if rows:
+            latest["uncorr_rise"] = hub.counter_rise(rows[0][1].get("ds_uncorr"), rows[-1][1].get("ds_uncorr"))
+            latest["corr_rise"] = hub.counter_rise(rows[0][1].get("ds_corr"), rows[-1][1].get("ds_corr"))
+    keep = ("us_pmax", "us_pmin", "ds_pmin", "ds_snr_min", "ofdm_mer")
+    return jsonify(state=hub_state, limits=hub.LIMITS, latest=latest, hours=hours, faults=faults,
+                   faults_kept=kept[0], faults_since=kept[1],
+                   history=[[ts] + [d.get(k) for k in keep] for ts, d in rows], fields=keep,
+                   events=[{"ts": t, "prio": p, "fault": p <= hub.FAULT_PRIORITY, "text": x} for t, p, x in evs])
+
+
 def board_for(t):
     return (t.get("board") or t.get("label") or t["name"]).lower()
 
@@ -306,7 +373,7 @@ def api_lights():
     now = time.time()
     with db() as c:
         boards = []
-        for (b,) in c.execute("SELECT DISTINCT board FROM lights").fetchall():
+        for (b,) in c.execute("SELECT DISTINCT board FROM lights WHERE ts > ?", (now - 86400,)).fetchall():
             ts, heard, signal, up, joins = c.execute(
                 "SELECT ts, heard, signal, up, joins FROM lights WHERE board=? ORDER BY ts DESC LIMIT 1", (b,)).fetchone()
             boards.append({"board": b, "age_s": round(now - ts), "heard": heard, "signal": signal, "up": up, "joins": joins})
@@ -407,23 +474,30 @@ def api_status():
 @app.get("/api/history")
 def api_history():
     name = request.args.get("name", "")
-    hours = min(336, max(1, int(request.args.get("hours", 24))))
+    hours = min(KEEP_DAYS * 24, max(1, int(request.args.get("hours", 24))))
     since = int(time.time()) - hours * 3600
+    step = max(60, hours * 3600 // CHART_POINTS // 60 * 60)   # 60 s = the stored minute rows as they are
     with db() as c:
-        pings = c.execute("SELECT ts, sent, lost, avg, mx FROM pings WHERE name=? AND ts>=? ORDER BY ts",
-                          (name, since)).fetchall()
+        # Same shape at every range: [ts, sent, lost, avg, max]; long ranges are summed/averaged per step.
+        pings = c.execute("SELECT ts / ? * ?, SUM(sent), SUM(lost), SUM(avg * (sent - lost)) / NULLIF(SUM(sent - lost), 0), MAX(mx)"
+                          " FROM pings WHERE name=? AND ts>=? GROUP BY 1 ORDER BY 1",
+                          (step, step, name, since)).fetchall()
         beats = c.execute("SELECT ts, rssi FROM beats WHERE name=? AND ts>=? ORDER BY ts",
                           (name, since)).fetchall()
         notes = c.execute("SELECT ts, text FROM notes WHERE ts>=? ORDER BY ts", (since,)).fetchall()
         board = board_for(targets[name]) if name in targets else (devices[name]["label"].lower() if name in devices else None)
-        names = [r[0] for r in c.execute("SELECT DISTINCT board FROM lights").fetchall()]
+        names = [r[0] for r in c.execute("SELECT DISTINCT board FROM lights WHERE ts >= ?", (since,)).fetchall()]
         mine = [n for n in names if n.lower() == board] if board else []
         lev = c.execute("SELECT ts, board, text FROM lights_events WHERE kind != 'event' AND ts>=? ORDER BY ts", (since,)).fetchall()
         if targets.get(name, {}).get("layer") == "wifi" or name in devices:
             lev = [e for e in lev if e[1] in mine]  # a WiFi chart shows only its own board's events
         signal = [r for n in mine for r in c.execute(
-            "SELECT ts, signal FROM lights WHERE board=? AND ts>=? AND signal IS NOT NULL ORDER BY ts", (n, since))]
-    return jsonify(pings=pings, beats=beats, notes=notes, lights=lev, signal=signal)
+            "SELECT ts / ? * ?, AVG(signal) FROM lights WHERE board=? AND ts>=? AND signal IS NOT NULL GROUP BY 1 ORDER BY 1",
+            (step, step, n, since))]
+        wired = name in targets and targets[name].get("layer") in ("wan", "hub")
+        hubev = c.execute("SELECT ts, text FROM hub_events WHERE prio <= ? AND ts >= ? ORDER BY ts",
+                          (hub.FAULT_PRIORITY, since)).fetchall() if wired else []
+    return jsonify(pings=pings, beats=beats, notes=notes, lights=lev, signal=signal, hub=hubev)
 
 
 @app.route("/api/heartbeat/<name>", methods=["GET", "POST"])
@@ -524,6 +598,7 @@ def start():
         threading.Thread(target=monitor, args=(name,), daemon=True).start()
     threading.Thread(target=prune, daemon=True).start()
     threading.Thread(target=lights_poll, daemon=True).start()
+    threading.Thread(target=hub_poll, daemon=True).start()
     alerts.start(build_status)
 
 
