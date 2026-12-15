@@ -330,8 +330,14 @@ def hub_poll():
                 raise ValueError("the hub answered but gave no channel data (different hub model or firmware?)")
             with db() as c:
                 c.execute("INSERT OR REPLACE INTO hub VALUES (?,?)", (int(time.time()), json.dumps(s)))
-                c.executemany("INSERT OR IGNORE INTO hub_events VALUES (?,?,?)", hub.events(raw))
+                new = [e for e in hub.events(raw)
+                       if c.execute("INSERT OR IGNORE INTO hub_events VALUES (?,?,?)", e).rowcount]
             hub_state.update(ok=True, error=None, checked=time.time())
+            try:
+                alerts.hub_reading(hub.judge(s), hub.describe(s), hub.WHY,
+                                   [e for e in new if e[1] <= hub.FAULT_PRIORITY])
+            except Exception as e:      # an alert problem must not mark the hub unreachable
+                print("hub alerts:", e)
         except urllib.error.HTTPError as e:
             hub_state.update(ok=False, checked=time.time(), error="the hub said HTTP %d" % e.code)
         except Exception as e:  # unreachable, bad JSON, ...

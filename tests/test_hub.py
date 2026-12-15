@@ -88,5 +88,16 @@ class Counters(unittest.TestCase):
         self.assertIsNone(hub.counter_rise(None, 3))
 
 
+class Describe(unittest.TestCase):
+    def test_describe_matches_judge(self):
+        s = {"us_pmin": 47.8, "us_pmax": 52.3, "ds_pmin": -5.3, "ds_pmax": -5.3, "ds_snr_min": 34.8,
+             "ds_n": 31, "ds_locked": 31}
+        d = hub.describe(s)
+        self.assertEqual(set(d), set(hub.judge(s)))
+        self.assertEqual(d["us_power"], "Upstream power 47.8 to 52.3 dBmV (fine 35 to 51).")
+        self.assertEqual(d["ds_power"], "Downstream power -5.3 dBmV (fine -6 to 10).")
+        self.assertEqual(set(hub.WHY), set(d))
+
+
 if __name__ == "__main__":
     unittest.main()

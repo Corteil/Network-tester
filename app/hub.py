@@ -115,3 +115,26 @@ def counter_rise(first, last):
     if first is None or last is None:
         return None
     return last - first if last >= first else last
+
+
+WHY = {"us_power": "High upstream power means the hub has to shout to be heard: usually the cable, a "
+                   "connector or a splitter.",
+       "ds_power": "Usually the cable, a connector or a splitter.",
+       "ds_snr": "Noise on the line: usually a cable or connector problem.",
+       "ds_locked": "The hub has lost some channels."}
+
+
+def describe(s):
+    """{field: one-line reading with its usual range}, for phone alerts."""
+    def r(a, b):
+        return "%.1f" % a if a == b else "%.1f to %.1f" % (a, b)
+    out = {}
+    if s.get("us_pmin") is not None:
+        out["us_power"] = "Upstream power %s dBmV (fine %g to %g)." % (r(s["us_pmin"], s["us_pmax"]), *LIMITS["us_power"])
+    if s.get("ds_pmin") is not None:
+        out["ds_power"] = "Downstream power %s dBmV (fine %g to %g)." % (r(s["ds_pmin"], s["ds_pmax"]), *LIMITS["ds_power"])
+    if s.get("ds_snr_min") is not None:
+        out["ds_snr"] = "Downstream SNR lowest %.1f dB (fine above %g)." % (s["ds_snr_min"], LIMITS["ds_snr_min"])
+    if s.get("ds_n"):
+        out["ds_locked"] = "%d of %d downstream channels locked." % (s["ds_locked"], s["ds_n"])
+    return out

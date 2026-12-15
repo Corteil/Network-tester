@@ -120,7 +120,6 @@ Report each as pass/fail with evidence; fix failures and commit.
 
 ## Known gaps / open items
 
-- Virgin hub: readings are shown and kept, but there are no phone alerts for line faults or out-of-range signal yet.
 - **Second wired probe** (spare Pi in the workshop) once the Ethernet run/AP exists.
 - Alerts only reach the phone through the internet: a WAN outage is queued and sent when the line
   returns. An instant outage alert needs a second route out (4G dongle or hotspot). Brian knows.
