@@ -42,6 +42,24 @@
   #chart { width:100%; height:260px; display:block; }
   .notes div { padding:3px 0; border-top:1px solid var(--line); font-size:13px; }
   .notes div:first-child { border-top:0; }
+  /* Dropdown sections: <details class="fold"> remembers open/closed per browser (see keepFold). */
+  details.fold > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:6px;
+                           user-select:none; -webkit-tap-highlight-color:transparent; }
+  details.fold > summary::-webkit-details-marker { display:none; }
+  details.fold > summary::before { content:'\25B8'; color:var(--mut); display:inline-block; width:12px;
+                                   transition:transform .15s; flex:none; }
+  details.fold[open] > summary::before { transform:rotate(90deg); }
+  details.sec { margin-top:16px; }
+  details.sec > summary { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut);
+                          padding:6px 0; min-height:34px; }
+  details.subf { border-top:1px solid var(--line); }
+  details.subf:first-child { border-top:0; }
+  details.subf > summary { padding:9px 0; font-weight:600; font-size:14px; min-height:40px; }
+  details.subf > :not(summary) { margin-bottom:8px; }
+  details.subf details.subf > summary { font-weight:500; font-size:13px; padding:6px 0; min-height:34px; }
+  .sumx { margin-left:auto; color:var(--mut); font-size:12px; font-weight:400; text-transform:none; letter-spacing:0;
+          text-align:right; }
+  details.sec[open] > summary .sumx.hide-open { display:none; }
 </style>
 </head>
 <body>
@@ -50,59 +68,95 @@
   <div class="card" id="verdict">Loading&hellip;</div>
   <div class="pills" id="pills"></div>
 
-  <h2>Checks</h2>
-  <div class="card"><table id="rows"></table></div>
+  <details class="fold sec" data-fold="checks" open>
+    <summary>Checks <span class="sumx" id="sumChecks"></span></summary>
+    <div class="card" id="rows"></div>
+  </details>
 
-  <h2>Lights (from the lights app's own log)</h2>
-  <div class="card">
-    <div class="sub" id="lState"></div>
-    <table id="boards"></table>
-    <div class="notes" id="lEvents"></div>
-  </div>
+  <details class="fold sec" data-fold="lights" open>
+    <summary>Lights <span class="sumx" id="sumLights"></span></summary>
+    <div class="card">
+      <div class="sub" id="lState">From the lights app's own log</div>
+      <details class="fold subf" data-fold="l-boards" open>
+        <summary>Boards</summary>
+        <table id="boards"></table>
+      </details>
+      <details class="fold subf" data-fold="l-events" open>
+        <summary>Events <span class="sumx" id="sumLEvents"></span></summary>
+        <div class="notes" id="lEvents"></div>
+      </details>
+    </div>
+  </details>
 
-  <h2>Phone alerts</h2>
-  <div class="card">
-    <div id="aState" style="font-weight:600"></div>
-    <div class="sub" id="aWarn"></div>
-    <div class="ctl" style="margin-top:8px">
-      <button id="m1">Mute 1 h</button>
-      <button id="m8">Mute 8 h</button>
-      <button id="mMorning">Mute until 07:00</button>
-      <button id="mOff">Unmute</button>
-      <button id="aTest">Send test</button>
+  <details class="fold sec" data-fold="alerts" open>
+    <summary>Phone alerts <span class="sumx hide-open" id="sumAlerts"></span></summary>
+    <div class="card">
+      <div id="aState" style="font-weight:600"></div>
+      <div class="sub" id="aWarn"></div>
+      <details class="fold subf" data-fold="a-mute" open>
+        <summary>Mute and test</summary>
+        <div class="ctl">
+          <button id="m1">Mute 1 h</button>
+          <button id="m8">Mute 8 h</button>
+          <button id="mMorning">Mute until 07:00</button>
+          <button id="mOff">Unmute</button>
+          <button id="aTest">Send test</button>
+        </div>
+      </details>
+      <details class="fold subf" data-fold="a-quiet">
+        <summary>Quiet hours <span class="sumx" id="sumQuiet"></span></summary>
+        <div class="sub">No alerts during these hours; one summary is sent afterwards.</div>
+        <div class="ctl" style="margin-top:4px;align-items:center">
+          <label><input type="checkbox" id="qOn"> On</label>
+          <input type="time" id="qStart" value="22:00"> to <input type="time" id="qEnd" value="07:00">
+        </div>
+        <div class="ctl" id="qDays" style="align-items:center"></div>
+        <div class="ctl"><button id="qSave">Save schedule</button></div>
+      </details>
+      <details class="fold subf" data-fold="a-what">
+        <summary>What to alert about</summary>
+        <div id="aOpts"></div>
+      </details>
+      <details class="fold subf" data-fold="a-recent" open>
+        <summary>Recent alerts</summary>
+        <div class="notes" id="aRecent"></div>
+      </details>
     </div>
-    <div class="sub" style="margin-top:6px">Quiet hours (no alerts; one summary is sent afterwards)</div>
-    <div class="ctl" style="margin-top:4px;align-items:center">
-      <label><input type="checkbox" id="qOn"> On</label>
-      <input type="time" id="qStart" value="22:00"> to <input type="time" id="qEnd" value="07:00">
-    </div>
-    <div class="ctl" id="qDays" style="align-items:center"></div>
-    <div class="ctl"><button id="qSave">Save schedule</button></div>
-    <div class="sub" style="margin-top:10px">What to alert about</div>
-    <div id="aOpts"></div>
-    <div class="notes" id="aRecent"></div>
-  </div>
+  </details>
 
-  <h2>Controls</h2>
-  <div class="card">
-    <div class="ctl">
-      <button id="pause">Pause monitoring</button>
-      <button id="speed">Run speed test</button>
+  <details class="fold sec" data-fold="controls" open>
+    <summary>Controls</summary>
+    <div class="card">
+      <details class="fold subf" data-fold="c-mon" open>
+        <summary>Monitoring and speed test</summary>
+        <div class="ctl">
+          <button id="pause">Pause monitoring</button>
+          <button id="speed">Run speed test</button>
+        </div>
+      </details>
+      <details class="fold subf" data-fold="c-trace">
+        <summary>Traceroute</summary>
+        <div class="ctl">
+          <select id="trTarget"></select>
+          <button id="trBtn">Traceroute</button>
+        </div>
+      </details>
+      <pre id="out" hidden></pre>
+      <details class="fold subf" data-fold="c-log" open>
+        <summary>Change log <span class="sumx" id="sumNotes"></span></summary>
+        <div class="ctl">
+          <input type="text" id="noteText" maxlength="300" placeholder="Log a change, e.g. Swapped Decos for Flint 3">
+          <button id="noteBtn">Log it</button>
+        </div>
+        <div class="notes" id="notes"></div>
+      </details>
     </div>
-    <div class="ctl">
-      <select id="trTarget"></select>
-      <button id="trBtn">Traceroute</button>
-    </div>
-    <pre id="out" hidden></pre>
-    <div class="ctl" style="margin-top:12px">
-      <input type="text" id="noteText" maxlength="300" placeholder="Log a change, e.g. Swapped Decos for Flint 3">
-      <button id="noteBtn">Log it</button>
-    </div>
-    <div class="notes" id="notes"></div>
-  </div>
+  </details>
 
-  <h2>Tools</h2>
-  <div class="links" id="links"></div>
+  <details class="fold sec" data-fold="tools" open>
+    <summary>Tools</summary>
+    <div class="links" id="links"></div>
+  </details>
 </main>
 
 <div id="modal"><div class="card">
@@ -129,6 +183,28 @@ function el(tag, props, ...kids) {
   kids.forEach(k => e.append(k));
   return e;
 }
+
+// Open/closed state of each dropdown, kept per browser. Storage can be missing (private mode), so
+// everything still works without it; it just will not be remembered.
+let folds = {};
+try { folds = JSON.parse(localStorage.getItem('folds') || '{}'); } catch (e) { folds = {}; }
+function keepFold(d) {
+  const k = d.dataset.fold;
+  if (k in folds) d.open = folds[k];
+  d.addEventListener('toggle', () => {
+    folds[k] = d.open;
+    try { localStorage.setItem('folds', JSON.stringify(folds)); } catch (e) {}
+  });
+  return d;
+}
+// A dropdown built in script (rebuilt on refresh): its state comes from `folds`, so a rebuild keeps it.
+function fold(key, summaryKids, bodyKids, openByDefault) {
+  const d = el('details', {className:'fold subf', open:!!openByDefault}, el('summary', {}, ...summaryKids), ...bodyKids);
+  d.dataset.fold = key;
+  return keepFold(d);
+}
+document.querySelectorAll('details[data-fold]').forEach(keepFold);
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
 async function api(path, opts) {
   const o = Object.assign({headers:{}}, opts || {});
@@ -177,13 +253,42 @@ function render(s) {
     el('span', {className:'pill'}, el('span', {className:'dot ' + st}), k.toUpperCase())));
   $('pause').textContent = s.paused ? 'Resume monitoring' : 'Pause monitoring';
 
-  const t = $('rows'); t.replaceChildren();
-  const rows = [...s.rows].sort((a, b) => rank(a.layer) - rank(b.layer));
-  rows.forEach(r => {
+  // One dropdown per layer; the boxes are kept between refreshes so their open state stays put.
+  const byLayer = {};
+  s.rows.forEach(r => (byLayer[r.layer] = byLayer[r.layer] || []).push(r));
+  const box = $('rows');
+  let problems = 0;
+  Object.keys(byLayer).sort((a, b) => rank(a) - rank(b)).forEach(k => {
+    let L = layerBox[k];
+    if (!L) {
+      const tb = el('table'), sumx = el('span', {className:'sumx'}), dot = el('span', {className:'dot'});
+      L = layerBox[k] = {tb, sumx, dot, d:fold('layer-' + k, [dot, LAYER_NAME[k] || k.toUpperCase(), sumx], [tb], true)};
+    }
+    box.append(L.d);                       // re-appending keeps the layers in order
+    const list = byLayer[k], bad = list.filter(r => r.state === 'down' || r.state === 'degraded').length;
+    problems += bad;
+    L.dot.className = 'dot ' + (s.layers[k] || 'unknown');
+    L.sumx.textContent = plural(list.length, 'check') + ' · ' + (bad ? bad + ' with problems' : 'all OK');
+    L.tb.replaceChildren(...list.map(checkRow));
+  });
+  Object.keys(layerBox).forEach(k => { if (!byLayer[k]) { layerBox[k].d.remove(); delete layerBox[k]; } });
+  $('sumChecks').textContent = problems ? plural(problems, 'problem') : 'all OK';
+  const sel = $('trTarget');
+  if (!sel.options.length) s.rows.filter(r => r.host !== 'heartbeat').forEach(r => sel.add(new Option(r.label || r.name, r.name)));
+  if (!$('links').children.length) {
+    $('links').replaceChildren(...Object.entries(s.links).map(([name, url]) =>
+      el('a', {href:url.replace('{host}', location.hostname), target:'_blank', rel:'noopener'}, name)));
+  }
+}
+
+const LAYER_NAME = {wan:'Internet (WAN)', hub:'ISP hub', lan:'Home network (LAN)', wifi:'WiFi devices'};
+const layerBox = {};
+
+function checkRow(r) {
     const tr = el('tr', {className:'row'});
     tr.onclick = () => openChart(r);
     const name = el('td', {}, el('span', {className:'dot ' + r.state}), r.label || r.name);
-    name.append(el('div', {className:'sub'}, r.layer.toUpperCase() + ' · ' + r.host));
+    name.append(el('div', {className:'sub'}, r.host));
     tr.append(name);
     if (r.host === 'heartbeat') {
       const age = r.age_s === null ? 'no beats yet' : r.age_s + 's ago';
@@ -195,14 +300,7 @@ function render(s) {
                 el('td', {}, sp));
       requestAnimationFrame(() => spark(sp, r.spark));
     }
-    t.append(tr);
-  });
-  const sel = $('trTarget');
-  if (!sel.options.length) s.rows.filter(r => r.host !== 'heartbeat').forEach(r => sel.add(new Option(r.label || r.name, r.name)));
-  if (!$('links').children.length) {
-    $('links').replaceChildren(...Object.entries(s.links).map(([name, url]) =>
-      el('a', {href:url.replace('{host}', location.hostname), target:'_blank', rel:'noopener'}, name)));
-  }
+    return tr;
 }
 
 async function refresh() {
@@ -221,6 +319,9 @@ async function loadLights() {
   try { d = await (await fetch('/api/lights')).json(); } catch (e) { return; }
   const st = d.state;
   $('lState').textContent = st.ok === true ? 'Reading the lights log OK' : st.ok === false ? 'Cannot read the lights log: ' + st.error : st.error;
+  const okBoards = d.boards.filter(b => !(b.age_s > 180 || b.heard > 10)).length;
+  $('sumLights').textContent = st.ok === false ? 'log not readable' : okBoards + ' of ' + d.boards.length + ' boards OK';
+  $('sumLEvents').textContent = d.events.length ? plural(d.events.length, 'event') : '';
   $('boards').replaceChildren(...d.boards.map(b => {
     const tr = el('tr', {}, el('td', {}, el('span', {className:'dot ' + (b.age_s > 180 || b.heard > 10 ? 'down' : 'ok')}), b.board));
     tr.append(el('td', {className:'num'}, b.signal === null ? '' : b.signal + ' dBm'),
@@ -249,6 +350,8 @@ async function loadAlerts() {
   $('aState').textContent = d.mode === 'muted' ? 'Muted until ' + t(d.mute_until)
     : d.mode === 'quiet' ? 'Quiet hours (' + d.schedule.start + ' to ' + d.schedule.end + '): alerts held back' : 'Alerts on';
   $('aWarn').textContent = d.configured ? '' : 'No phone set up yet: alerts are only listed below. Set NTFY_TOPIC in .env.';
+  $('sumAlerts').textContent = $('aState').textContent;
+  $('sumQuiet').textContent = d.schedule.enabled ? d.schedule.start + ' to ' + d.schedule.end : 'off';
   if (!editing) {
     $('qOn').checked = d.schedule.enabled; $('qStart').value = d.schedule.start; $('qEnd').value = d.schedule.end;
     [...$('qDays').querySelectorAll('input')].forEach(i => i.checked = d.schedule.days.includes(+i.value));
@@ -258,13 +361,15 @@ async function loadAlerts() {
     loadAlerts.sig = sig;
     const groups = {};
     d.options.forEach(o => (groups[o.group] = groups[o.group] || []).push(o));
-    $('aOpts').replaceChildren(...Object.entries(groups).map(([g, list]) => el('div', {style:'margin:6px 0'},
-      el('div', {className:'sub'}, g),
-      ...list.map(o => {
-        const cb = el('input', {type:'checkbox', checked:o.on});
-        cb.onchange = async () => { await api('/api/alerts/prefs', {method:'POST', body:JSON.stringify({changes:{[o.key]:cb.checked}})}); loadAlerts(); };
-        return el('label', {style:'display:block;padding:3px 0'}, cb, ' ' + o.label);
-      }))));
+    $('aOpts').replaceChildren(...Object.entries(groups).map(([g, list]) => {
+      const off = list.filter(o => !o.on).length;
+      return fold('a-opt-' + g, [g, el('span', {className:'sumx'}, off ? off + ' off' : 'all on')],
+        list.map(o => {
+          const cb = el('input', {type:'checkbox', checked:o.on});
+          cb.onchange = async () => { await api('/api/alerts/prefs', {method:'POST', body:JSON.stringify({changes:{[o.key]:cb.checked}})}); loadAlerts(); };
+          return el('label', {style:'display:block;padding:3px 0'}, cb, ' ' + o.label);
+        }), false);
+    }));
   }
   const rows = d.recent.map(([ts, title, text, status]) => el('div', {},
     new Date(ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + title + '  [' + status + ']'));
@@ -288,6 +393,7 @@ $('qSave').onclick = async () => {
 
 async function loadNotes() {
   const rows = await (await fetch('/api/notes')).json();
+  $('sumNotes').textContent = rows.length ? plural(rows.length, 'entry').replace('entrys', 'entries') : 'nothing logged yet';
   $('notes').replaceChildren(...rows.map(([ts, text]) =>
     el('div', {}, new Date(ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'short'}) + '  ' + text)));
 }
@@ -307,7 +413,7 @@ $('noteBtn').onclick = async () => {
   await api('/api/note', {method:'POST', body:JSON.stringify({text})});
   $('noteText').value = ''; loadNotes();
 };
-function show(t) { const o = $('out'); o.hidden = false; o.textContent = t; }
+function show(t) { const o = $('out'); o.hidden = false; o.textContent = t; }  // outside the dropdowns, so it stays visible
 
 async function openChart(r) {
   current = r; $('modal').style.display = 'flex'; $('mTitle').textContent = r.label || r.name; drawChart();
