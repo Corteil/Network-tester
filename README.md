@@ -79,6 +79,32 @@ on the charts, next to your own logged changes.
 - Offline/online events are exact; rejoin and restart events come from the once-a-minute health lines, so they are accurate to about a minute.
 - The lights log is read only; nothing is written to the lights app.
 
+## Virgin hub line status
+
+With `[hub] url` set in `targets.toml` (a Virgin Hub 3 at `http://192.168.100.1`), the dashboard reads the hub's
+own status page every 5 minutes, without a login, and keeps:
+
+- **Signal readings:** upstream and downstream power, downstream SNR, locked channels, error counters and the
+  DOCSIS 3.1 MER. The "Virgin hub line" section marks each one OK or out of the range usually quoted for Virgin.
+  High upstream power means the hub has to shout to be heard, which usually points at the cable.
+- **The hub's event log:** the hub itself keeps only its last 50 events, so faults are copied here and kept for
+  good. Line faults (Loss of Sync, ranging time-outs) are drawn as orange lines on the internet and hub charts.
+
+MAC addresses are removed from event text before it is stored.
+
+## How long data is kept
+
+| Data | Kept |
+|------|------|
+| Pings, Pico heartbeats, lights board health (one row a minute) | `KEEP_DAYS`, default 90 days |
+| Virgin hub readings (one row every 5 minutes) | `HUB_KEEP_DAYS`, default 365 days |
+| Lights events, hub events, alerts, change-log notes | for good |
+| Smokeping | its own long-term archive |
+| Speedtest Tracker | for good |
+
+Charts offer 1 hour to 90 days; ranges over a day are averaged so phones stay fast.
+Container logs are capped at 2 x 5 MB each.
+
 ## Phone alerts (ntfy)
 
 1. Install the **ntfy** app on your phone (Android or iOS).
@@ -127,7 +153,6 @@ docker compose up -d
 
 ## Later
 
-- Scrape the Virgin hub status page (in modem mode it is usually at `http://192.168.100.1` - unconfirmed, check on your hub) for signal levels and uncorrectable errors, and push them to Kuma.
 - Second wired probe (spare Pi) in the workshop once the Ethernet run exists.
 - RSSI from the Plasmas would mean editing the `xmas-lights` device app - leave until last.
 

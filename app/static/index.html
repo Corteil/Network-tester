@@ -88,6 +88,26 @@
     </div>
   </details>
 
+  <details class="fold sec" data-fold="hub" open>
+    <summary>Virgin hub line <span class="sumx" id="sumHub"></span></summary>
+    <div class="card">
+      <div class="sub" id="hState">Cable signal from the hub's own status page</div>
+      <details class="fold subf" data-fold="h-now" open>
+        <summary>Signal now</summary>
+        <table id="hNow"></table>
+      </details>
+      <details class="fold subf" data-fold="h-trend">
+        <summary>Last 24 hours</summary>
+        <table id="hTrend"></table>
+      </details>
+      <details class="fold subf" data-fold="h-events" open>
+        <summary>Line faults and hub events <span class="sumx" id="sumHubEv"></span></summary>
+        <label class="sub" style="display:block;padding:2px 0 6px"><input type="checkbox" id="hAll"> Show routine events too</label>
+        <div class="notes" id="hEvents"></div>
+      </details>
+    </div>
+  </details>
+
   <details class="fold sec" data-fold="alerts" open>
     <summary>Phone alerts <span class="sumx hide-open" id="sumAlerts"></span></summary>
     <div class="card">
@@ -164,7 +184,8 @@
     <strong id="mTitle"></strong>
     <span>
       <select id="mRange"><option value="1">1 h</option><option value="6">6 h</option>
-        <option value="24" selected>24 h</option><option value="168">7 days</option></select>
+        <option value="24" selected>24 h</option><option value="168">7 days</option>
+        <option value="720">30 days</option><option value="2160">90 days</option></select>
       <button id="mClose">Close</button>
     </span>
   </div>
@@ -460,12 +481,76 @@ async function drawChart() {
   }
   c.strokeStyle = '#bc8cff'; c.fillStyle = '#bc8cff'; c.lineWidth = 1.5;
   d.lights.forEach(e => { const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(e[1] + ' ' + e[2].split(' ').slice(0, 2).join(' '), x + 3, 26); });
+  // Faults from the Virgin hub's own log (internet and hub charts only); they come in bursts, so label sparingly.
+  c.strokeStyle = '#ff7b72'; c.fillStyle = '#ff7b72'; c.lineWidth = 1.5;
+  let lastLabel = -1e9;
+  (d.hub || []).forEach(e => {
+    const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke();
+    if (x - lastLabel > 60) { c.fillText('line fault', x + 3, 40); lastLabel = x; }
+  });
   $('mNote').textContent = (heart ? 'RSSI (dBm)' : 'Average latency (ms), red bars = packet loss') +
-    ' · dashed = logged changes · purple = lights app offline/online/rejoin/restart' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') + (pts.length ? '' : ' · no history yet');
+    ' · dashed = logged changes · purple = lights app offline/online/rejoin/restart' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') +
+    ((d.hub || []).length ? ' · orange = Virgin hub line faults' : '') + (hours > 24 ? ' · averaged' : '') + (pts.length ? '' : ' · no history yet');
 }
 
-refresh(); loadNotes(); loadLights(); loadAlerts();
-setInterval(refresh, 5000); setInterval(loadLights, 30000); setInterval(loadAlerts, 15000);
+// ---- Virgin hub line ----------------------------------------------------------------------
+const fmt = (v, d = 1) => v === null || v === undefined ? '?' : (+v).toFixed(d);
+const range = (a, b, unit) => a === null || a === undefined ? 'no data' : (a === b ? fmt(a) : fmt(a) + ' to ' + fmt(b)) + ' ' + unit;
+const ago = ts => { const s = Math.round(Date.now() / 1000 - ts); return s < 120 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; };
+let hubData = null;
+
+async function loadHub() {
+  let d;
+  try { d = await (await fetch('/api/hub')).json(); } catch (e) { return; }
+  hubData = d;
+  const st = d.state, L = d.latest, v = (L && L.verdict) || {}, lim = d.limits;
+  $('hState').textContent = st.ok === false ? 'Cannot read the hub: ' + st.error
+    : !L ? (st.error || 'No reading yet') : 'From the hub\'s own status page · read ' + ago(L.ts);
+  const warn = Object.values(v).filter(x => x !== 'ok').length;
+  $('sumHub').textContent = !L ? (st.ok === false ? 'not readable' : 'no reading yet')
+    : (v.us_power === 'warn' ? 'upstream power high' : warn ? plural(warn, 'reading') + ' out of range' : 'signal OK') +
+      (d.faults ? ' · ' + plural(d.faults, 'fault') + ' in 24 h' : '');
+  if (L) {
+    const row = (state, label, value, note) => el('tr', {},
+      el('td', {}, el('span', {className:'dot ' + (state === 'ok' ? 'ok' : state ? 'degraded' : '')}), label,
+         el('div', {className:'sub'}, note)),
+      el('td', {className:'num'}, value));
+    const errs = L.uncorr_rise === null || L.uncorr_rise === undefined ? '?' :
+      '+' + L.corr_rise + ' corrected, +' + L.uncorr_rise + ' uncorrectable';
+    $('hNow').replaceChildren(
+      row(v.us_power, 'Upstream power', range(L.us_pmin, L.us_pmax, 'dBmV'),
+          'fine ' + lim.us_power[0] + ' to ' + lim.us_power[1] + '; high means the hub has to shout to be heard'),
+      row(v.ds_power, 'Downstream power', range(L.ds_pmin, L.ds_pmax, 'dBmV'), 'fine ' + lim.ds_power[0] + ' to +' + lim.ds_power[1]),
+      row(v.ds_snr, 'Downstream SNR', range(L.ds_snr_min, L.ds_snr_max, 'dB'), 'fine above ' + lim.ds_snr_min),
+      row(v.ds_locked, 'Channels locked', L.ds_locked + ' of ' + L.ds_n + ' down, ' + L.us_n + ' up', 'all should be locked'),
+      row(L.uncorr_rise ? 'warn' : L.uncorr_rise === 0 ? 'ok' : null, 'Errors (24 h)', errs, 'uncorrectable errors mean lost data'),
+      row(null, 'DOCSIS 3.1 channel', 'MER ' + fmt(L.ofdm_mer) + ' dB, ' + fmt(L.ofdm_power) + ' dBmV', 'higher MER is better'));
+    const names = {us_pmax:'Upstream power (highest)', us_pmin:'Upstream power (lowest)', ds_pmin:'Downstream power (lowest)',
+                   ds_snr_min:'Downstream SNR (lowest)', ofdm_mer:'DOCSIS 3.1 MER'};
+    $('hTrend').replaceChildren(...d.fields.map((f, i) => {
+      const vals = d.history.map(h => h[i + 1]).filter(x => x !== null);
+      const sp = el('canvas', {className:'spark'});
+      requestAnimationFrame(() => spark(sp, d.history.map(h => h[i + 1])));
+      return el('tr', {}, el('td', {}, names[f] || f),
+        el('td', {className:'num'}, vals.length ? fmt(Math.min(...vals)) + ' to ' + fmt(Math.max(...vals)) : 'no data'), el('td', {}, sp));
+    }));
+  }
+  drawHubEvents();
+}
+function drawHubEvents() {
+  if (!hubData) return;
+  const all = $('hAll').checked, evs = hubData.events.filter(e => all || e.fault);
+  $('sumHubEv').textContent = plural(hubData.faults_kept, 'fault') + (hubData.faults_since ?
+    ' since ' + new Date(hubData.faults_since * 1000).toLocaleDateString([], {day:'numeric', month:'short'}) : '');
+  $('hEvents').replaceChildren(...(evs.length ? evs.map(e => el('div', {},
+    el('span', {className:'dot ' + (e.fault ? 'down' : '')}),
+    new Date(e.ts * 1000).toLocaleString([], {dateStyle:'short', timeStyle:'medium'}) + '  ' + e.text))
+    : [el('div', {className:'sub'}, all ? 'No events from the hub yet.' : 'No line faults logged.')]));
+}
+$('hAll').onchange = drawHubEvents;
+
+refresh(); loadNotes(); loadLights(); loadAlerts(); loadHub();
+setInterval(refresh, 5000); setInterval(loadLights, 30000); setInterval(loadAlerts, 15000); setInterval(loadHub, 60000);
 </script>
 </body>
 </html>

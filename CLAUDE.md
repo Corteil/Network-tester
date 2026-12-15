@@ -24,6 +24,7 @@ Plasma 2350 W boards. That is live and must not be disturbed (see Rules).
 | `docker-compose.yml` | netmon-web (ours), Uptime Kuma, Smokeping, Speedtest Tracker |
 | `app/app.py` | Flask dashboard: pings targets, heartbeats, SQLite history, diagnosis, lights-log poller, API |
 | `app/alerts.py` | ntfy phone alerts: grouping, queue, mute, quiet hours, selectable options |
+| `app/hub.py` | Virgin Hub 3 line status: parses its status JSON (signal, errors, event log); polled by app.py |
 | `app/static/index.html` | the single-page UI (vanilla JS, no build step) |
 | `app/Dockerfile`, `requirements.txt` | python:3.12-slim + iputils-ping + traceroute, gunicorn 1 worker |
 | `targets.example.toml` | copy to `targets.toml` (gitignored): targets, devices, links, lights URL |
@@ -112,13 +113,13 @@ Report each as pass/fail with evidence; fix failures and commit.
 - [ ] Heartbeats appear on the dashboard with RSSI, and the device row goes red after 3 missed beats.
 - [ ] ntfy alerts: real phone receives the test, a down alert (pause a target / unplug) and the "back"
       message. Mute, quiet hours and the per-item tick boxes behave as the UI says.
-- [ ] Virgin Media Hub in modem mode: is its status page reachable (guess: `http://192.168.100.1`)?
-      Unconfirmed.
+- [x] Virgin Media Hub 3 in modem mode: status page at `http://192.168.100.1`; its data comes from
+      `/php/ajaxGet_device_networkstatus_data.php` without a login (other `*_data.php` pages need one).
 - [ ] Docker memory/CPU is fine alongside the lights server (watch the lights app's own `/log` health lines).
 
 ## Known gaps / open items
 
-- **Virgin hub scraper** (signal levels, SNR, uncorrectable errors) not written. Only after the above works.
+- Virgin hub: readings are shown and kept, but there are no phone alerts for line faults or out-of-range signal yet.
 - **Second wired probe** (spare Pi in the workshop) once the Ethernet run/AP exists.
 - Alerts only reach the phone through the internet: a WAN outage is queued and sent when the line
   returns. An instant outage alert needs a second route out (4G dongle or hotspot). Brian knows.
