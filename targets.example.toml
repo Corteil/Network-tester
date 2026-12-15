@@ -25,7 +25,8 @@ url = "http://192.168.100.1"
 interval_s = 300
 
 # layer = wan | hub | lan | wifi   (hub = the ISP's box between your router and the internet,
-#   e.g. a Virgin hub in router mode at 192.168.0.1; it gets its own diagnosis and alerts)
+#   e.g. a Virgin hub: 192.168.100.1 in modem mode, 192.168.0.1 in router mode; it gets its own
+#   diagnosis and alerts)
 # For wifi targets, `board` is the board's name in the lights app (defaults to the label).
 [[target]]
 name = "cloudflare"
