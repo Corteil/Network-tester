@@ -208,6 +208,54 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.a.send_test(), "sent")
         self.assertEqual(Ntfy.got[0][0], "/secret-topic")
 
+    # ---- Virgin hub -------------------------------------------------------------------------
+    DESC = {"us_power": "Upstream power 52.3 dBmV (fine 35 to 51).", "ds_snr": "Downstream SNR lowest 34.8 dB (fine above 33)."}
+    WHY = {"us_power": "Cable problem."}
+
+    def hub(self, verdict, faults=(), now=None):
+        self.a.hub_reading(verdict, self.DESC, self.WHY, list(faults), now)
+
+    def test_hub_faults_grouped_and_spaced(self):
+        now = time.time()
+        self.hub({}, [(now - 30, 3, "SYNC Timing Synchronization failure - Loss of Sync"),
+                      (now - 20, 3, "No Ranging Response received - T3 time-out"),
+                      (now - 7200, 3, "old fault from the hub's past log")], now)
+        self.hub({}, [(now + 60, 3, "Loss of Sync")], now + 300)          # inside the gap: waits
+        self.a.send_pending()
+        self.assertEqual([g[1] for g in Ntfy.got], ["Virgin: 2 line faults"])
+        self.assertIn("T3 time-out", Ntfy.got[0][3])
+        self.assertNotIn("old fault", Ntfy.got[0][3])
+        self.hub({}, [], now + A.HUB_FAULT_GAP_S + 1)                    # gap over: the waiting one goes
+        self.a.send_pending()
+        self.assertEqual(Ntfy.got[-1][1], "Virgin: line fault")
+
+    def test_hub_signal_needs_two_readings_and_survives_restart(self):
+        self.hub({"us_power": "warn", "ds_snr": "ok"})
+        self.assertEqual(self.statuses(), [])                            # one reading: could be a blip
+        self.hub({"us_power": "warn", "ds_snr": "ok"})
+        self.hub({"us_power": "warn", "ds_snr": "ok"})                   # not repeated
+        self.a.send_pending()
+        self.assertEqual([g[1] for g in Ntfy.got], ["Virgin: Upstream power out of range"])
+        self.assertIn("52.3 dBmV (fine 35 to 51). Cable problem.", Ntfy.got[0][3])
+        restarted = A.Alerts(self.db, self.url, "secret-topic")          # restart: still remembered
+        for _ in range(3):
+            restarted.hub_reading({"us_power": "warn"}, self.DESC, self.WHY, [])
+        restarted.hub_reading({"us_power": "ok"}, self.DESC, self.WHY, [])
+        restarted.send_pending()
+        self.assertEqual([g[1] for g in Ntfy.got], ["Virgin: Upstream power out of range",
+                                                    "Virgin: Upstream power back in range"])
+
+    def test_hub_alerts_can_be_switched_off(self):
+        self.a.set_prefs({"hub:faults": False, "hub:signal": False})
+        now = time.time()
+        for _ in range(3):
+            self.hub({"us_power": "warn"}, [(now, 3, "Loss of Sync")], now)
+        self.assertEqual(self.statuses(), [])
+        self.a.set_prefs({"hub:signal": True})                           # on again: reports afresh
+        self.hub({"us_power": "warn"})
+        self.hub({"us_power": "warn"})
+        self.assertEqual(self.statuses(), ["queued"])
+
 
 if __name__ == "__main__":
     unittest.main()

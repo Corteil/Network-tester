@@ -92,6 +92,12 @@ own status page every 5 minutes, without a login, and keeps:
 
 MAC addresses are removed from event text before it is stored.
 
+Phone alerts (both can be switched off under **Phone alerts → What to alert about → Virgin hub line**):
+
+- **Line faults:** new faults in the hub's log, grouped into one message at most every 30 minutes.
+- **Signal out of range:** when a reading is outside the usual range for two polls in a row, and again
+  when it is back in range. Which readings were reported is saved, so a restart does not repeat them.
+
 ## Trends
 
 The **Trends** dropdown has overview charts for 24 hours, 7, 30 or 90 days, with change-log notes marked

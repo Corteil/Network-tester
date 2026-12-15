@@ -16,6 +16,8 @@ ALERT_AFTER_S = 30     # a check must stay down this long before it is worth a m
 WARMUP_S = 60          # after startup, wait for the first results before alerting
 MAX_AGE_S = 86400      # give up on an unsent alert after a day
 COOLDOWN_S = 300       # one "board offline" message per board per this long
+HUB_FAULT_GAP_S = 1800  # line faults come in bursts: at most one message per this long, the rest wait
+HUB_CONFIRM = 2         # a hub reading must be out of range this many polls in a row (no flapping)
 # Alert choices stored as {key: bool}. Anything not stored is on, except these noisy extras.
 DEFAULT_PREFS = {"kind:rejoin": False, "kind:restart": False}
 KINDS = [("kind:recovery", "Messages when something comes back up", "Types of alert"),
@@ -25,7 +27,9 @@ KINDS = [("kind:recovery", "Messages when something comes back up", "Types of al
          ("layer:wan", "Internet (WAN) checks", "Layers"),
          ("layer:hub", "ISP hub checks", "Layers"),
          ("layer:lan", "Local network (LAN) checks", "Layers"),
-         ("layer:wifi", "WiFi device checks", "Layers")]
+         ("layer:wifi", "WiFi device checks", "Layers"),
+         ("hub:faults", "Line faults in the hub's own log (Loss of Sync, time-outs)", "Virgin hub line"),
+         ("hub:signal", "Signal out of range, and back in range", "Virgin hub line")]
 DEFAULT_SCHEDULE = {"enabled": False, "start": "22:00", "end": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]}
 
 
@@ -60,6 +64,10 @@ def next_clock(text, now):
     return at if at > now else at + 86400
 
 
+HUB_NAMES = {"us_power": "Upstream power", "ds_power": "Downstream power", "ds_snr": "Downstream SNR",
+             "ds_locked": "Channel lock"}
+
+
 def span(sec):
     sec = int(sec)
     if sec < 90:
@@ -76,6 +84,8 @@ class Alerts:
         self.down = {}          # check name -> {"since", "alerted", "layer", "label"}
         self.offline = set()    # lights boards we have sent an "offline" message for
         self.last = {}
+        self.hub_faults = []    # new line faults waiting for the next message
+        self.hub_bad = {}       # hub reading -> polls in a row out of range
         with self.db() as c:
             c.execute("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)")
             c.execute("CREATE TABLE IF NOT EXISTS alerts (ts REAL, title TEXT, text TEXT, priority TEXT, tags TEXT, status TEXT)")
@@ -258,6 +268,55 @@ class Alerts:
         elif kind == "online" and board in self.offline:
             self.offline.discard(board)
             self.raise_alert("Lights: %s back" % board, "%s is %s." % (board, text), "default", "white_check_mark")
+
+    def hub_reading(self, verdict, describe, why, new_faults, now=None):
+        """Called after each Virgin hub poll.
+        verdict: {field: 'ok'|'warn'}; describe/why: {field: text}; new_faults: (ts, prio, text) first
+        seen in this poll. Which readings have been reported out of range is kept in settings, so a
+        restart neither repeats an alert nor forgets to say 'back in range'."""
+        now = now or time.time()
+        # Line faults. Only recent ones: on a fresh database the hub's whole old log is 'new'.
+        if self.is_on("hub:faults"):
+            self.hub_faults += [f for f in new_faults if f[0] >= now - 3600]
+        else:
+            self.hub_faults = []
+        if self.hub_faults and now - self.last.get("hub_faults", 0) >= HUB_FAULT_GAP_S:
+            fs = sorted(self.hub_faults)
+            self.hub_faults, self.last["hub_faults"] = [], now
+            lines = ["%s %s" % (time.strftime("%H:%M", time.localtime(ts)), text) for ts, _, text in fs[:6]]
+            if len(fs) > 6:
+                lines.append("... and %d more" % (len(fs) - 6))
+            self.raise_alert("Virgin: %s" % ("line fault" if len(fs) == 1 else "%d line faults" % len(fs)),
+                             "\n".join(lines) + "\nFrom the hub's own log: a problem on Virgin's cable, not in the "
+                             "house. If they keep coming, report them to Virgin; the dashboard keeps the list.",
+                             "default", "zap")
+        # Signal readings.
+        try:
+            reported = set(json.loads(self.get("hub_reported", "[]")))
+        except ValueError:
+            reported = set()
+        bad, good = [], []
+        for field, v in verdict.items():
+            if v == "warn":
+                self.hub_bad[field] = self.hub_bad.get(field, 0) + 1
+                if field not in reported and self.hub_bad[field] >= HUB_CONFIRM:
+                    bad.append(field)
+            else:
+                self.hub_bad.pop(field, None)
+                if field in reported:
+                    good.append(field)
+        if not self.is_on("hub:signal"):
+            if reported:
+                self.put("hub_reported", "[]")   # switched off: forget, so switching on reports afresh
+            return
+        if bad:
+            self.raise_alert("Virgin: %s out of range" % ", ".join(HUB_NAMES.get(f, f) for f in bad),
+                             "\n".join("%s %s" % (describe.get(f, f), why.get(f, "")) for f in bad), "default", "warning")
+        if good and self.is_on("kind:recovery"):
+            self.raise_alert("Virgin: %s back in range" % ", ".join(HUB_NAMES.get(f, f) for f in good),
+                             "\n".join(describe.get(f, f) for f in good), "default", "white_check_mark")
+        if bad or good:
+            self.put("hub_reported", json.dumps(sorted((reported | set(bad)) - set(good))))
 
     # ---- threads and summary ----------------------------------------------------------------
     def start(self, get_status):
