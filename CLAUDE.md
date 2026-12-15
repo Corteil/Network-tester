@@ -24,6 +24,7 @@ Plasma 2350 W boards. That is live and must not be disturbed (see Rules).
 | `docker-compose.yml` | netmon-web (ours), Uptime Kuma, Smokeping, Speedtest Tracker |
 | `app/app.py` | Flask dashboard: pings targets, heartbeats, SQLite history, diagnosis, lights-log poller, API |
 | `app/alerts.py` | ntfy phone alerts: grouping, queue, mute, quiet hours, selectable options |
+| `app/trends.py` | shapes the Trends charts' data (`/api/trends?days=`); pure functions, tested |
 | `app/hub.py` | Virgin Hub 3 line status: parses its status JSON (signal, errors, event log); polled by app.py |
 | `app/static/index.html` | the single-page UI (vanilla JS, no build step) |
 | `app/Dockerfile`, `requirements.txt` | python:3.12-slim + iputils-ping + traceroute, gunicorn 1 worker |

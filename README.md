@@ -92,6 +92,19 @@ own status page every 5 minutes, without a login, and keeps:
 
 MAC addresses are removed from event text before it is stored.
 
+## Trends
+
+The **Trends** dropdown has overview charts for 24 hours, 7, 30 or 90 days, with change-log notes marked
+on each, so a network change shows up as a line:
+
+1. **Drop-outs: line or Wi-Fi?** Minutes with lost pings per day (or hour), each counted once at the layer
+   nearest home that lost them, next to Virgin line faults and lights board drop-outs.
+2. **Lights boards by hour of day:** when each board drops out.
+3. **Packet loss per Deco** (the `lan` targets).
+4. **Virgin hub line over time:** the worst upstream power, SNR and downstream power per period, with the
+   usual limits drawn in.
+5. **Speed tests** from Speedtest Tracker (needs `SPEEDTEST_TOKEN` with read access).
+
 ## How long data is kept
 
 | Data | Kept |

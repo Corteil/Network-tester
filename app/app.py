@@ -21,6 +21,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from alerts import Alerts, valid_hm
 import hub
+import trends
 
 CONFIG_FILE = os.environ.get("TARGETS_FILE", "/config/targets.toml")
 DB_FILE = os.environ.get("DB_FILE", "/data/netmon.db")
@@ -362,6 +363,77 @@ def api_hub():
                    faults_kept=kept[0], faults_since=kept[1],
                    history=[[ts] + [d.get(k) for k in keep] for ts, d in rows], fields=keep,
                    events=[{"ts": t, "prio": p, "fault": p <= hub.FAULT_PRIORITY, "text": x} for t, p, x in evs])
+
+
+# ---- Trends: overview charts (data shaped by trends.py) -------------------------------------
+_trend_cache = {}    # days -> (made, response); recomputing on every phone refresh is wasteful
+_speed_cache = {"made": 0, "results": [], "error": None}
+
+
+def speed_results(since):
+    """Completed speed tests from Speedtest Tracker's API, newest first, cached for 10 minutes.
+    The API returns 25 per page, so walk back until the tests are older than `since`."""
+    if time.time() - _speed_cache["made"] < 600:
+        return _speed_cache["results"], _speed_cache["error"]
+    out, err = [], None
+    if not (SPEEDTEST_URL and SPEEDTEST_TOKEN):
+        err = "SPEEDTEST_TOKEN not set"
+    else:
+        try:
+            for page in range(1, 41):
+                req = urllib.request.Request("%s/api/v1/results?sort=-created_at&page=%d" % (SPEEDTEST_URL.rstrip("/"), page),
+                                             headers={"Authorization": "Bearer " + SPEEDTEST_TOKEN, "Accept": "application/json"})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    d = json.load(r)
+                rows = d.get("data", [])
+                out += rows
+                last = (d.get("meta") or {}).get("last_page", page)
+                oldest = rows[-1].get("created_at", "") if rows else ""
+                if not rows or page >= last or oldest < time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since)):
+                    break
+        except urllib.error.HTTPError as e:
+            err = "Speedtest Tracker said HTTP %d (does the token have results:read?)" % e.code
+        except Exception as e:
+            err = str(e)
+    _speed_cache.update(made=time.time(), results=out, error=err)
+    return out, err
+
+
+@app.get("/api/trends")
+def api_trends():
+    days = min(KEEP_DAYS, max(1, int(request.args.get("days", 7))))
+    hit = _trend_cache.get(days)
+    if hit and time.time() - hit[0] < 60:
+        return jsonify(hit[1])
+    now = int(time.time())
+    bar_step, line_step = trends.steps_for(days)
+    since = trends.bucket_start(now - (days - 1) * 86400, bar_step) if bar_step == trends.DAY else now - days * 86400
+    bars = trends.buckets(since, now, bar_step)
+    lines = trends.buckets(since, now, line_step)
+    layer_of = {n: t.get("layer", "wan") for n, t in targets.items()}
+    lan = [n for n, l in layer_of.items() if l == "lan"]
+    with db() as c:
+        loss = c.execute("SELECT ts, name FROM pings WHERE lost > 0 AND ts >= ?", (since,)).fetchall()
+        faults = [r[0] for r in c.execute("SELECT ts FROM hub_events WHERE prio <= ? AND ts >= ?", (hub.FAULT_PRIORITY, since))]
+        drops = c.execute("SELECT ts, board FROM lights_events WHERE kind = 'offline' AND ts >= ?", (since,)).fetchall()
+        lan_rows = c.execute("SELECT ts / ? * ?, name, SUM(sent), SUM(lost) FROM pings WHERE ts >= ? AND name IN (%s)"
+                             " GROUP BY 1, 2" % ",".join("?" * len(lan)), [line_step, line_step, since] + lan).fetchall() if lan else []
+        hub_rows = [(ts, json.loads(d)) for ts, d in c.execute("SELECT ts, data FROM hub WHERE ts >= ?", (since,))]
+        notes = c.execute("SELECT ts, text FROM notes WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
+    hub_step = line_step if days <= 1 else bar_step if days > 7 else 3 * 3600
+    hub_keys = trends.buckets(since, now, hub_step)
+    results, speed_err = speed_results(since)
+    out = {
+        "days": days, "since": since, "now": now, "notes": notes,
+        "drops": {"keys": bars, "step": bar_step, "series": trends.drop_counts(bars, bar_step, loss, layer_of, faults, [d[0] for d in drops])},
+        "heat": trends.heatmap(drops),
+        "deco": {"keys": lines, "series": trends.loss_lines(lines, lan_rows),
+                 "labels": {n: targets[n].get("label", n) for n in lan}},
+        "hub": {"keys": hub_keys, "series": trends.hub_series(hub_keys, hub_step, hub_rows), "limits": hub.LIMITS},
+        "speed": {"points": trends.speed_points(results, since), "error": speed_err},
+    }
+    _trend_cache[days] = (time.time(), out)
+    return jsonify(out)
 
 
 def board_for(t):

@@ -7,7 +7,7 @@ RUN apt-get update \
 WORKDIR /srv/app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py alerts.py hub.py ./
+COPY app.py alerts.py hub.py trends.py ./
 COPY static ./static
 
 EXPOSE 8080
