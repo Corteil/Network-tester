@@ -26,6 +26,11 @@
   td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--mut); }
   .sub { color:var(--mut); font-size:12px; }
   canvas.spark { width:90px; height:22px; display:block; }
+  canvas.trend { width:100%; display:block; margin:4px 0 2px; }
+  .tsel { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
+  .tsel button.on { background:#2c4056; border-color:var(--acc); }
+  .legend { display:flex; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--mut); margin:2px 0 6px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
   button, select, input { font:inherit; color:var(--fg); background:#223040; border:1px solid var(--line);
                           border-radius:8px; padding:8px 12px; }
   button { cursor:pointer; } button:active { background:#2c4056; }
@@ -67,6 +72,45 @@
   <h1><span>Home network</span><span class="sub" id="stamp"></span></h1>
   <div class="card" id="verdict">Loading&hellip;</div>
   <div class="pills" id="pills"></div>
+
+  <details class="fold sec" data-fold="trends" id="trendsSec" open>
+    <summary>Trends <span class="sumx" id="sumTrends"></span></summary>
+    <div class="card">
+      <div class="tsel" id="tRange">
+        <button data-days="1">24 h</button><button data-days="7" class="on">7 days</button>
+        <button data-days="30">30 days</button><button data-days="90">90 days</button>
+      </div>
+      <div class="sub" id="tState">Loading…</div>
+      <details class="fold subf" data-fold="t-drops" open>
+        <summary>Drop-outs: line or Wi-Fi?</summary>
+        <div class="sub">Each minute with lost pings is counted once, at the layer nearest home that lost them
+          (a home-network fault also cuts the internet). Lights drop-outs are times a board went offline.</div>
+        <canvas class="trend" id="tDrops"></canvas>
+      </details>
+      <details class="fold subf" data-fold="t-heat" open>
+        <summary>Lights boards: when do they drop out?</summary>
+        <canvas class="trend" id="tHeat"></canvas>
+      </details>
+      <details class="fold subf" data-fold="t-deco">
+        <summary>Packet loss per Deco</summary>
+        <div class="legend" id="tDecoKey"></div>
+        <canvas class="trend" id="tDeco"></canvas>
+      </details>
+      <details class="fold subf" data-fold="t-hub">
+        <summary>Virgin hub line over time</summary>
+        <div class="sub">Worst value in each period; dashed lines are the usual limits.</div>
+        <canvas class="trend" id="tHubUp"></canvas>
+        <canvas class="trend" id="tHubSnr"></canvas>
+        <canvas class="trend" id="tHubDown"></canvas>
+      </details>
+      <details class="fold subf" data-fold="t-speed">
+        <summary>Speed tests</summary>
+        <div class="sub" id="tSpeedNote"></div>
+        <canvas class="trend" id="tSpeedDown"></canvas>
+        <canvas class="trend" id="tSpeedUp"></canvas>
+      </details>
+    </div>
+  </details>
 
   <details class="fold sec" data-fold="checks" open>
     <summary>Checks <span class="sumx" id="sumChecks"></span></summary>
@@ -442,6 +486,31 @@ async function openChart(r) {
 $('mClose').onclick = () => { $('modal').style.display = 'none'; current = null; };
 $('mRange').onchange = () => drawChart();
 
+// Chart text is collected while a chart is drawn and painted last, on a dark backing, so lines and
+// bars never cover it. Labels on the same row that would overlap are skipped (markers come in bursts);
+// prio decides who wins: titles and totals 2, axis numbers 1, marker labels 0.
+function chartText(c) {
+  const list = [];
+  return {
+    add(text, x, y, color, align, prio) {
+      list.push({text, x, y, color: color || '#8b98a5', align: align || 'left', prio: prio ?? 1, n: list.length});
+    },
+    draw() {
+      const W = c.canvas.clientWidth, taken = [];
+      c.font = '11px system-ui'; c.textBaseline = 'alphabetic';
+      list.sort((a, b) => b.prio - a.prio || a.n - b.n).forEach(t => {
+        const w = c.measureText(t.text).width;
+        let x0 = t.align === 'right' ? t.x - w : t.align === 'center' ? t.x - w / 2 : t.x;
+        x0 = Math.max(1, Math.min(x0, W - w - 2));
+        if (taken.some(([a, b, y]) => x0 < b + 4 && x0 + w + 4 > a && Math.abs(t.y - y) < 13)) return;
+        taken.push([x0, x0 + w, t.y]);
+        c.fillStyle = 'rgba(15,20,25,0.85)'; c.fillRect(x0 - 2, t.y - 10, w + 4, 13);
+        c.fillStyle = t.color; c.fillText(t.text, x0, t.y);
+      });
+    },
+  };
+}
+
 async function drawChart() {
   if (!current) return;
   const hours = +$('mRange').value;
@@ -450,6 +519,7 @@ async function drawChart() {
   const W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   const c = cv.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, W, H);
+  const T = chartText(c);
   const t1 = Date.now() / 1000, t0 = t1 - hours * 3600, L = 38, B = 18;
   const X = ts => L + (ts - t0) / (t1 - t0) * (W - L - 4);
   const heart = current.host === 'heartbeat';
@@ -461,7 +531,7 @@ async function drawChart() {
   c.strokeStyle = '#2a3542'; c.fillStyle = '#8b98a5'; c.font = '11px system-ui'; c.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const v = lo + (hi - lo) * i / 4, y = Y(v);
-    c.beginPath(); c.moveTo(L, y); c.lineTo(W, y); c.stroke(); c.fillText(v.toFixed(0), 2, y + 4);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W, y); c.stroke(); T.add(v.toFixed(0), 2, y + 4);
   }
   if (!heart) {
     c.fillStyle = '#f8514955';
@@ -471,7 +541,7 @@ async function drawChart() {
   pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])));
   c.stroke();
   c.setLineDash([4, 4]); c.strokeStyle = '#d29922'; c.fillStyle = '#d29922';
-  d.notes.forEach(n => { const x = X(n[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(n[1].slice(0, 24), x + 3, 12); });
+  d.notes.forEach(n => { const x = X(n[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); T.add(n[1].slice(0, 24), x + 3, 12, '#d29922', 'left', 0); });
   c.setLineDash([]);
   if (d.signal.length > 1 && !heart) {
     const sv = d.signal.map(p => p[1]), a = Math.min(...sv), b = Math.max(...sv);
@@ -480,14 +550,14 @@ async function drawChart() {
     c.stroke();
   }
   c.strokeStyle = '#bc8cff'; c.fillStyle = '#bc8cff'; c.lineWidth = 1.5;
-  d.lights.forEach(e => { const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); c.fillText(e[1] + ' ' + e[2].split(' ').slice(0, 2).join(' '), x + 3, 26); });
+  d.lights.forEach(e => { const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke(); T.add(e[1] + ' ' + e[2].split(' ').slice(0, 2).join(' '), x + 3, 26, '#bc8cff', 'left', 0); });
   // Faults from the Virgin hub's own log (internet and hub charts only); they come in bursts, so label sparingly.
   c.strokeStyle = '#ff7b72'; c.fillStyle = '#ff7b72'; c.lineWidth = 1.5;
-  let lastLabel = -1e9;
   (d.hub || []).forEach(e => {
     const x = X(e[0]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H - B); c.stroke();
-    if (x - lastLabel > 60) { c.fillText('line fault', x + 3, 40); lastLabel = x; }
+    T.add('line fault', x + 3, 40, '#ff7b72', 'left', 0);
   });
+  T.draw();
   $('mNote').textContent = (heart ? 'RSSI (dBm)' : 'Average latency (ms), red bars = packet loss') +
     ' · dashed = logged changes · purple = lights app offline/online/rejoin/restart' + (d.signal.length > 1 && !heart ? ' · green = board WiFi signal' : '') +
     ((d.hub || []).length ? ' · orange = Virgin hub line faults' : '') + (hours > 24 ? ' · averaged' : '') + (pts.length ? '' : ' · no history yet');
@@ -549,8 +619,175 @@ function drawHubEvents() {
 }
 $('hAll').onchange = drawHubEvents;
 
-refresh(); loadNotes(); loadLights(); loadAlerts(); loadHub();
+// ---- Trends -----------------------------------------------------------------------------------
+let trendDays = 7, trendData = null;
+try { trendDays = +localStorage.getItem('trendDays') || 7; } catch (e) {}
+const CAT = [['line', 'Virgin line faults (minutes)', '#ff7b72'], ['internet', 'Internet loss (minutes)', '#58a6ff'],
+             ['hub', 'Hub loss (minutes)', '#d29922'], ['home', 'Home network loss (minutes)', '#39c5cf'],
+             ['wifi', 'Lights board drop-outs', '#bc8cff']];
+const LINE_COLORS = ['#58a6ff', '#39c5cf', '#d29922', '#bc8cff', '#ff7b72', '#3fb950'];
+
+function canvasFor(id, h) {
+  const cv = $(id), dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 360;
+  cv.style.height = h + 'px'; cv.width = W * dpr; cv.height = h * dpr;
+  const c = cv.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, W, h);
+  return {c, W, H: h, T: chartText(c)};
+}
+// Time axis shared by every trend chart, so they line up.
+function timeAxis(g, L, R, bottom) {
+  const d = trendData, t0 = d.since, t1 = d.now, span = t1 - t0;
+  const X = ts => L + (ts - t0) / (span || 1) * (g.W - L - R);
+  const every = d.days <= 1 ? 6 * 3600 : d.days <= 7 ? 86400 : d.days <= 30 ? 5 * 86400 : 15 * 86400;
+  const first = new Date(t0 * 1000); first.setHours(d.days <= 1 ? Math.ceil(first.getHours() / 6) * 6 : 24, 0, 0, 0);
+  for (let t = first.getTime() / 1000; t <= t1; t += every) {
+    const lab = d.days <= 1 ? new Date(t * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+                            : new Date(t * 1000).toLocaleDateString([], {day:'numeric', month:'short'});
+    g.c.strokeStyle = '#2a3542'; g.c.lineWidth = 1; g.c.beginPath(); g.c.moveTo(X(t), 0); g.c.lineTo(X(t), bottom); g.c.stroke();
+    g.T.add(lab, X(t), g.H - 3, '#8b98a5', 'center');
+  }
+  return X;
+}
+function noteMarks(g, X, bottom) {
+  g.c.save(); g.c.setLineDash([4, 4]); g.c.strokeStyle = '#d29922'; g.c.lineWidth = 1;
+  trendData.notes.forEach(n => {
+    const x = X(n[0]); g.c.beginPath(); g.c.moveTo(x, 0); g.c.lineTo(x, bottom); g.c.stroke();
+    g.T.add(n[1].slice(0, 22), x + 3, 11, '#d29922', 'left', 0);
+  });
+  g.c.restore();
+}
+
+// Chart 1: one row of bars per category (own scale each), sharing the time axis.
+function drawDrops() {
+  const d = trendData.drops, rowH = 36, top = 4, B = 16, g = canvasFor('tDrops', top + rowH * CAT.length + B);
+  const L = 4, R = 4, bottom = g.H - B, X = timeAxis(g, L, R, bottom);
+  const n = d.keys.length, slot = (g.W - L - R) / Math.max(1, n);
+  CAT.forEach(([k, label, color], r) => {
+    const vals = d.series[k], max = Math.max(1, ...vals), y0 = top + r * rowH, base = y0 + rowH - 4;
+    g.c.strokeStyle = '#2a3542'; g.c.beginPath(); g.c.moveTo(L, base + 0.5); g.c.lineTo(g.W - R, base + 0.5); g.c.stroke();
+    g.c.fillStyle = color;
+    vals.forEach((v, i) => { if (v) { const h = Math.max(2, v / max * (rowH - 16)); g.c.fillRect(X(d.keys[i]) + 1, base - h, Math.max(1, slot - 2), h); } });
+    const total = vals.reduce((a, b) => a + b, 0);
+    g.T.add(label, L + 2, y0 + 11, color, 'left', 2);
+    g.T.add(total ? 'total ' + total + ' · peak ' + Math.max(...vals) : 'none', g.W - R - 2, y0 + 11, '#8b98a5', 'right', 2);
+  });
+  noteMarks(g, X, bottom);
+  g.T.draw();
+}
+
+// Chart 2: boards x hour of day, darker = fewer drop-outs.
+function drawHeat() {
+  const h = trendData.heat, boards = Object.keys(h), cell = 18, top = 4, B = 16, L = 96, R = 4;
+  const g = canvasFor('tHeat', top + Math.max(1, boards.length) * (cell + 2) + B);
+  if (!boards.length) { g.T.add('No lights drop-outs in this period.', 4, 16); g.T.draw(); return; }
+  const cw = (g.W - L - R) / 24, max = Math.max(1, ...boards.flatMap(b => h[b]));
+  boards.forEach((b, r) => {
+    const y = top + r * (cell + 2);
+    h[b].forEach((v, hr) => {
+      g.c.fillStyle = v ? 'rgba(188,140,255,' + (0.25 + 0.75 * v / max).toFixed(2) + ')' : '#1f2833';
+      g.c.fillRect(L + hr * cw + 1, y, cw - 2, cell);
+      if (v && cw >= 14) g.T.add(String(v), L + hr * cw + cw / 2, y + 13, '#e6edf3', 'center');
+    });
+    g.T.add(b, 4, y + 13, '#e6edf3');
+  });
+  [0, 6, 12, 18, 23].forEach(hr => g.T.add(String(hr).padStart(2, '0') + ':00', L + hr * cw + cw / 2, g.H - 3, '#8b98a5', 'center'));
+  g.T.draw();
+}
+
+// Generic lines over the shared time axis. series: [{name, color, keys, vals, dots}]; limits: [{v, label}].
+function drawSeries(id, h, series, opt) {
+  const g = canvasFor(id, h), L = 40, R = 6, top = 16, B = 16, bottom = g.H - B;
+  const all = series.flatMap(s => s.vals).filter(v => v !== null && v !== undefined).concat((opt.limits || []).map(l => l.v));
+  let lo = opt.min ?? (all.length ? Math.min(...all) : 0), hi = opt.max ?? (all.length ? Math.max(...all) : 1);
+  if (opt.floor !== undefined) lo = Math.min(lo, opt.floor);
+  if (hi - lo < (opt.minSpan || 1)) hi = lo + (opt.minSpan || 1);
+  const pad = (hi - lo) * 0.08; lo -= opt.min === undefined ? pad : 0; hi += pad;
+  const Y = v => bottom - (v - lo) / (hi - lo) * (bottom - top);
+  const X = timeAxis(g, L, R, bottom);
+  for (let i = 0; i <= 3; i++) {
+    const v = lo + (hi - lo) * i / 3, y = Y(v);
+    g.c.strokeStyle = '#2a3542'; g.c.lineWidth = 1; g.c.beginPath(); g.c.moveTo(L, y); g.c.lineTo(g.W - R, y); g.c.stroke();
+    g.T.add(v.toFixed(Math.abs(hi - lo) < 5 ? 1 : 0), L - 4, y + 4, '#8b98a5', 'right');
+  }
+  (opt.limits || []).forEach(l => {
+    g.c.save(); g.c.setLineDash([5, 4]); g.c.strokeStyle = '#3fb950'; g.c.lineWidth = 1;
+    g.c.beginPath(); g.c.moveTo(L, Y(l.v)); g.c.lineTo(g.W - R, Y(l.v)); g.c.stroke(); g.c.restore();
+    g.T.add(l.label, g.W - R - 2, Y(l.v) - 3, '#3fb950', 'right');
+  });
+  noteMarks(g, X, bottom);
+  series.forEach(s => {
+    g.c.strokeStyle = s.color; g.c.fillStyle = s.color; g.c.lineWidth = 1.6; g.c.beginPath();
+    let pen = false;
+    s.vals.forEach((v, i) => {
+      if (v === null || v === undefined) { pen = false; return; }
+      const x = X(s.keys[i]), y = Y(v);
+      pen ? g.c.lineTo(x, y) : g.c.moveTo(x, y); pen = true;
+    });
+    g.c.stroke();
+    const has = i => s.vals[i] !== null && s.vals[i] !== undefined;
+    s.vals.forEach((v, i) => {       // a point with no neighbour draws no line, so give it a dot
+      if (has(i) && (s.dots || (!has(i - 1) && !has(i + 1)))) { g.c.beginPath(); g.c.arc(X(s.keys[i]), Y(v), 2.5, 0, 7); g.c.fill(); }
+    });
+  });
+  g.T.add(opt.title, L + 2, 11, '#e6edf3', 'left', 2);
+  g.T.draw();
+}
+
+function drawTrends() {
+  if (!trendData || !$('trendsSec').open) return;
+  const d = trendData;
+  const open = k => { const e = document.querySelector('details[data-fold="' + k + '"]'); return e && e.open; };
+  if (open('t-drops')) drawDrops();
+  if (open('t-heat')) drawHeat();
+  if (open('t-deco')) {
+    const names = Object.keys(d.deco.labels);
+    $('tDecoKey').replaceChildren(...names.map((n, i) => el('span', {}, el('i', {style:'background:' + LINE_COLORS[i % 6]}), d.deco.labels[n])));
+    drawSeries('tDeco', 170, names.map((n, i) => ({name:n, color:LINE_COLORS[i % 6], keys:d.deco.keys, vals:d.deco.series[n] || []})),
+               {title:'Packet loss (%)', min:0, minSpan:1});
+  }
+  if (open('t-hub')) {
+    const H = d.hub, s = H.series, lim = H.limits;
+    drawSeries('tHubUp', 150, [{color:'#ff7b72', keys:H.keys, vals:s.us_pmax}, {color:'#d29922', keys:H.keys, vals:s.us_pmin}],
+               {title:'Upstream power, highest + lowest (dBmV)', limits:[{v:lim.us_power[1], label:'max ' + lim.us_power[1]}]});
+    drawSeries('tHubSnr', 130, [{color:'#58a6ff', keys:H.keys, vals:s.ds_snr_min}],
+               {title:'Downstream SNR, lowest (dB)', limits:[{v:lim.ds_snr_min, label:'min ' + lim.ds_snr_min}]});
+    drawSeries('tHubDown', 130, [{color:'#39c5cf', keys:H.keys, vals:s.ds_pmin}, {color:'#bc8cff', keys:H.keys, vals:s.ds_pmax}],
+               {title:'Downstream power, lowest + highest (dBmV)', limits:[{v:lim.ds_power[0], label:'min ' + lim.ds_power[0]}]});
+  }
+  if (open('t-speed')) {
+    const P = d.speed.points, keys = P.map(p => p[0]);
+    $('tSpeedNote').textContent = d.speed.error ? 'Cannot read Speedtest Tracker: ' + d.speed.error
+      : P.length ? plural(P.length, 'test') + ' · ping ' + fmt(Math.min(...P.map(p => p[3]))) + ' to ' + fmt(Math.max(...P.map(p => p[3]))) + ' ms'
+      : 'No speed tests in this period.';
+    drawSeries('tSpeedDown', 130, [{color:'#58a6ff', keys, vals:P.map(p => p[1]), dots:true}], {title:'Download (Mbps)', min:0});
+    drawSeries('tSpeedUp', 130, [{color:'#39c5cf', keys, vals:P.map(p => p[2]), dots:true}], {title:'Upload (Mbps)', min:0});
+  }
+}
+
+async function loadTrends() {
+  if (!$('trendsSec').open) return;
+  $('tState').textContent = 'Loading…';
+  try { trendData = await (await fetch('/api/trends?days=' + trendDays)).json(); }
+  catch (e) { $('tState').textContent = 'Cannot load trends: ' + e; return; }
+  const s = trendData.drops.series, sum = k => s[k].reduce((a, b) => a + b, 0);
+  $('tState').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  $('sumTrends').textContent = (trendDays === 1 ? '24 h' : trendDays + ' days') + ': ' +
+    plural(sum('line'), 'line-fault minute') + ', ' + plural(sum('wifi'), 'board drop-out');
+  drawTrends();
+}
+[...$('tRange').children].forEach(b => b.onclick = () => {
+  trendDays = +b.dataset.days;
+  try { localStorage.setItem('trendDays', trendDays); } catch (e) {}
+  [...$('tRange').children].forEach(x => x.classList.toggle('on', x === b));
+  loadTrends();
+});
+[...$('tRange').children].forEach(x => x.classList.toggle('on', +x.dataset.days === trendDays));
+$('trendsSec').addEventListener('toggle', () => { if ($('trendsSec').open) (trendData && trendData.days === trendDays ? drawTrends : loadTrends)(); });
+document.querySelectorAll('#trendsSec details').forEach(e => e.addEventListener('toggle', drawTrends));
+window.addEventListener('resize', drawTrends);
+
+refresh(); loadNotes(); loadLights(); loadAlerts(); loadHub(); loadTrends();
 setInterval(refresh, 5000); setInterval(loadLights, 30000); setInterval(loadAlerts, 15000); setInterval(loadHub, 60000);
+setInterval(loadTrends, 300000);
 </script>
 </body>
 </html>
