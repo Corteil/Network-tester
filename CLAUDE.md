@@ -97,7 +97,7 @@ Report each as pass/fail with evidence; fix failures and commit.
       token (`SPEEDTEST_TOKEN`). That endpoint is from memory and **unverified**.
 - [ ] Ping works inside the netmon-web container (`NET_RAW`), real RTTs appear, loss detection works
       (unplug something and watch the verdict change).
-- [ ] Smokeping reads the copied `Targets` and draws graphs; Uptime Kuma v1 starts (pinned `:1`).
+- [ ] Smokeping reads the copied `Targets` and draws graphs; Uptime Kuma v2 starts (`:2`; v1 is end of life).
 - [ ] **Lights log integration**: `GET http://host.docker.internal/api/log?after=0` works from the
       container (`extra_hosts: host-gateway`). Compare real log lines with the regexes in `app/app.py`
       (`LINE_RE`, `HEALTH_RE`, `OFFLINE_RE`, `ONLINE_RE`); they were written from `pi/debuglog.py` and

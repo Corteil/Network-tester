@@ -36,7 +36,7 @@ services:
       - ${DATA_DIR:-/srv/netmon}/web:/data
 
   uptime-kuma:
-    image: louislam/uptime-kuma:1
+    image: louislam/uptime-kuma:2   # v1 is end of life (no security fixes); v2 migrates a v1 database on first start
     container_name: uptime-kuma
     restart: unless-stopped
     ports:
