@@ -171,13 +171,14 @@ function render(s) {
   const v = $('verdict'); v.textContent = s.diagnosis + (s.paused ? '  (monitoring paused)' : '');
   v.className = 'card ' + (s.level === 'good' ? '' : s.level);
   $('stamp').textContent = new Date(s.now * 1000).toLocaleTimeString();
-  $('pills').replaceChildren(...Object.entries(s.layers).map(([k, st]) =>
+  const order = ['wan', 'hub', 'lan', 'wifi'];   // outside in: internet, ISP hub, home network, WiFi
+  const rank = k => (order.indexOf(k) + 1) || 99;
+  $('pills').replaceChildren(...Object.entries(s.layers).sort((a, b) => rank(a[0]) - rank(b[0])).map(([k, st]) =>
     el('span', {className:'pill'}, el('span', {className:'dot ' + st}), k.toUpperCase())));
   $('pause').textContent = s.paused ? 'Resume monitoring' : 'Pause monitoring';
 
   const t = $('rows'); t.replaceChildren();
-  const order = ['wan', 'hub', 'lan', 'wifi'];
-  const rows = [...s.rows].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer));
+  const rows = [...s.rows].sort((a, b) => rank(a.layer) - rank(b.layer));
   rows.forEach(r => {
     const tr = el('tr', {className:'row'});
     tr.onclick = () => openChart(r);
