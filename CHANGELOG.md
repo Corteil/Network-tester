@@ -21,3 +21,9 @@ Record every change here with date and time so graphs can be compared before and
     and 13 Dec, and 9 at 22:19 on 14 Dec. At that time the dashboard saw about 500 ms pings and 25%
     loss to the internet while the LAN and hub stayed clean, so it was the Virgin line itself.
     Upstream power is high (47.8 to 52.3 dBmV); downstream power, SNR and errors are fine.
+- 2027-01-01: **The Decos were replaced by one GL.iNet Flint 2** (GL-MT6000), the only router now; the three
+  Decos are off. The Virgin hub stays in modem mode. The Main Deco's check became "Flint" and its history
+  carries on; the Bedroom and Toy room Deco checks were removed.
+  - WiFi heartbeats from two Picos: front bedroom (Pico 2 W) and workshop (Pico W, very weak signal at first).
+  - Christmas lights packed away: only Unicorn and Giraffe are checked and logged (`[lights] only`).
+  - Planned for 2027-01-02: a wired Zyxel NWA50AX access point in the workshop.

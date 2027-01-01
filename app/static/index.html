@@ -92,7 +92,7 @@
         <canvas class="trend" id="tHeat"></canvas>
       </details>
       <details class="fold subf" data-fold="t-deco">
-        <summary>Packet loss per Deco</summary>
+        <summary>Packet loss: router and WiFi points</summary>
         <div class="legend" id="tDecoKey"></div>
         <canvas class="trend" id="tDeco"></canvas>
       </details>
@@ -209,7 +209,7 @@
       <details class="fold subf" data-fold="c-log" open>
         <summary>Change log <span class="sumx" id="sumNotes"></span></summary>
         <div class="ctl">
-          <input type="text" id="noteText" maxlength="300" placeholder="Log a change, e.g. Swapped Decos for Flint 3">
+          <input type="text" id="noteText" maxlength="300" placeholder="Log a change, e.g. Moved the router">
           <button id="noteBtn">Log it</button>
         </div>
         <div class="notes" id="notes"></div>
@@ -384,12 +384,18 @@ async function loadLights() {
   try { d = await (await fetch('/api/lights')).json(); } catch (e) { return; }
   const st = d.state;
   $('lState').textContent = st.ok === true ? 'Reading the lights log OK' : st.ok === false ? 'Cannot read the lights log: ' + st.error : st.error;
-  const okBoards = d.boards.filter(b => !(b.age_s > 180 || b.heard > 10)).length;
+  const boardOk = b => b.probe ? b.state === 'ok' : b.server ? b.heard === 0 : !(b.age_s > 180 || b.heard > 10);
+  const okBoards = d.boards.filter(boardOk).length;
   $('sumLights').textContent = st.ok === false ? 'log not readable' : okBoards + ' of ' + d.boards.length + ' boards OK';
   $('sumLEvents').textContent = d.events.length ? plural(d.events.length, 'event') : '';
   $('boards').replaceChildren(...d.boards.map(b => {
-    const tr = el('tr', {}, el('td', {}, el('span', {className:'dot ' + (b.age_s > 180 || b.heard > 10 ? 'down' : 'ok')}), b.board));
-    tr.append(el('td', {className:'num'}, b.signal === null ? '' : b.signal + ' dBm'),
+    const tr = el('tr', {}, el('td', {}, el('span', {className:'dot ' + (boardOk(b) ? 'ok' : 'down')}), b.board));
+    if (b.server) tr.append(el('td', {className:'num', colSpan:3}, 'the server: keeps this log'),
+              el('td', {className:'num'}, b.age_s + 's ago'));
+    else if (b.probe) tr.append(el('td', {className:'num'}, b.signal === null ? '' : b.signal + ' dBm'),
+              el('td', {className:'num', colSpan:2}, 'WiFi probe'),
+              el('td', {className:'num'}, b.age_s === null ? 'not heard yet' : b.age_s + 's ago'));
+    else tr.append(el('td', {className:'num'}, b.signal === null ? '' : b.signal + ' dBm'),
               el('td', {className:'num'}, 'up ' + dur(b.up)),
               el('td', {className:'num'}, (b.joins === null ? '?' : b.joins) + ' joins'),
               el('td', {className:'num'}, b.age_s + 's ago'));

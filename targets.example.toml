@@ -16,6 +16,7 @@ interval_s = 5          # seconds between pings per target
 # with HTTP 401/403 and the dashboard says so.
 [lights]
 url = "http://host.docker.internal"
+# only = ["Unicorn", "Giraffe"]   # log and show just these boards; leave out for every board
 
 # Virgin Media Hub 3 cable line status (signal levels, errors, the hub's own fault log), read every
 # interval_s from its status page without a login. 192.168.100.1 works in modem and router mode.
