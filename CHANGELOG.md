@@ -26,4 +26,7 @@ Record every change here with date and time so graphs can be compared before and
   carries on; the Bedroom and Toy room Deco checks were removed.
   - WiFi heartbeats from two Picos: front bedroom (Pico 2 W) and workshop (Pico W, very weak signal at first).
   - Christmas lights packed away: only Unicorn and Giraffe are checked and logged (`[lights] only`).
-  - Planned for 2027-01-02: a wired Zyxel NWA50AX access point in the workshop.
+- 2027-01-02, about 08:30: **Wired Zyxel NWA50AX access point added in the workshop**, with the same WiFi names as
+  the Flint. The workshop Pico's signal went from about -90 dBm to about -32 dBm. Overnight before the change
+  (20:35 to 08:08) the Pico had no drop-outs over a minute, at a typical -88 dBm. The access point now has its
+  own check, "Workshop Zyxel", in the `lan` layer and in Smokeping.
