@@ -8,7 +8,7 @@ Built from off-the-shelf tools plus a small MicroPython heartbeat.
 needed on xmas-pi. It shows live status for every check, says which layer is at fault
 (ISP, router/LAN or WiFi), draws history charts (tap any row), and has controls:
 pause monitoring, traceroute, run a speed test, and a change log whose entries appear
-as markers on the charts (so you can see before/after swapping the Decos for the Flint).
+as markers on the charts (so you can see before and after a change, such as a new router).
 It also links to the tools below.
 
 | Tool | URL | Job |
@@ -72,6 +72,8 @@ or the fault was WiFi/the board only. Events appear in the "Lights" section and 
 on the charts, next to your own logged changes.
 
 - Set `[lights] url` in `targets.toml` (default `http://host.docker.internal`, which reaches port 80 on the Pi).
+- To log only some boards, add `only = ["Unicorn", "Giraffe"]` there. The others are no longer recorded,
+  shown or alerted on; what was recorded before is kept, and shows again when you take the line out.
 - To tie a Plasma's ping row to its board's signal and events, set `board = "<name in the lights app>"`
   on the `wifi` target (it defaults to the label).
 - If the lights page has a password, the log returns 401/403 and the dashboard says so; reading it
@@ -106,7 +108,7 @@ on each, so a network change shows up as a line:
 1. **Drop-outs: line or Wi-Fi?** Minutes with lost pings per day (or hour), each counted once at the layer
    nearest home that lost them, next to Virgin line faults and lights board drop-outs.
 2. **Lights boards by hour of day:** when each board drops out.
-3. **Packet loss per Deco** (the `lan` targets).
+3. **Packet loss: router and WiFi points** (the `lan` targets).
 4. **Virgin hub line over time:** the worst upstream power, SNR and downstream power per period, with the
    usual limits drawn in.
 5. **Speed tests** from Speedtest Tracker (needs `SPEEDTEST_TOKEN` with read access).

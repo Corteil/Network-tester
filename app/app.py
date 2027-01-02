@@ -181,19 +181,19 @@ def diagnose(layers, rows):
     if s.get("lan") == "down" and s.get("wan") == "down":
         return "bad", "Router or LAN unreachable (or xmas-pi itself is offline). Check router power and cabling."
     # The ISP's hub sits between the router and the internet. When it is the one not answering and
-    # the router/Decos are fine, blame the hub, not the local network (seen when the hub rebooted).
+    # the router and WiFi points are fine, blame the hub, not the local network (seen when the hub rebooted).
     lan_fine = s.get("lan", "ok") == "ok"
     if s.get("hub") == "down" and lan_fine:
-        return "bad", "The ISP hub is not answering but the router and Decos are fine: the hub is restarting, " \
+        return "bad", "The ISP hub is not answering but the router is fine: the hub is restarting, " \
                       "switched off, or its cable to the router is out. No internet until it is back."
     if s.get("hub") == "degraded" and lan_fine:
-        return "warn", "The ISP hub is dropping packets while the router and Decos are fine: check the hub and its cable."
+        return "warn", "The ISP hub is dropping packets while the router is fine: check the hub and its cable."
     if s.get("wan") in ("down", "degraded") and s.get("lan") == "ok":
         word = "down" if s["wan"] == "down" else "dropping packets"
         return "bad" if s["wan"] == "down" else "warn", \
             "Internet is %s but the local network is fine: ISP / Virgin line or hub. Check the hub signal page." % word
     if s.get("lan") in ("down", "degraded"):
-        return "warn", "Local network is unstable: check the router / Deco units and the wireless link."
+        return "warn", "Local network is unstable: check the router, any WiFi points and their cables."
     if down:
         return "warn", "Only these WiFi devices are unreachable: %s. Suspect that WiFi node or its backhaul." % ", ".join(down)
     if s.get("wifi") == "degraded":
@@ -235,6 +235,15 @@ def num(x):
         return None
 
 
+def board_wanted(board, only):
+    """Is this board logged and shown? only = the names in [lights] only; none listed = every board."""
+    return not only or board.lower() in {b.lower() for b in only}
+
+
+def lights_only():
+    return cfg.get("lights", {}).get("only", [])
+
+
 def add_event(c, out, ts, board, kind, text):
     if c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, board, kind, text)).rowcount:
         out.append((ts, board, kind, text))
@@ -247,6 +256,9 @@ def ingest_line(c, line, out):
     stamp, _flag, kind, text = m.groups()
     ts = int(time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S")))
     if kind == "event":
+        who = OFFLINE_RE.match(text) or ONLINE_RE.match(text)
+        if who and not board_wanted(who.group(1), lights_only()):
+            return
         c.execute("INSERT OR IGNORE INTO lights_events VALUES (?,?,?,?)", (ts, "", "event", text[:200]))
         off, on = OFFLINE_RE.match(text), ONLINE_RE.match(text)
         if off:
@@ -264,6 +276,8 @@ def ingest_line(c, line, out):
     if not h:
         return
     board, heard, signal, up, joins = h.groups()
+    if not board_wanted(board, lights_only()):
+        return
     heard, signal, up = num(heard), num(signal), num(up)
     joins = int(joins) if joins.isdigit() else None
     cur = c.execute("INSERT OR IGNORE INTO lights VALUES (?,?,?,?,?,?)", (ts, board, heard, signal, up, joins))
@@ -422,6 +436,7 @@ def api_trends():
         loss = c.execute("SELECT ts, name FROM pings WHERE lost > 0 AND ts >= ?", (since,)).fetchall()
         faults = [r[0] for r in c.execute("SELECT ts FROM hub_events WHERE prio <= ? AND ts >= ?", (hub.FAULT_PRIORITY, since))]
         drops = c.execute("SELECT ts, board FROM lights_events WHERE kind = 'offline' AND ts >= ?", (since,)).fetchall()
+        drops = [d for d in drops if board_wanted(d[1], lights_only())]
         lan_rows = c.execute("SELECT ts / ? * ?, name, SUM(sent), SUM(lost) FROM pings WHERE ts >= ? AND name IN (%s)"
                              " GROUP BY 1, 2" % ",".join("?" * len(lan)), [line_step, line_step, since] + lan).fetchall() if lan else []
         hub_rows = [(ts, json.loads(d)) for ts, d in c.execute("SELECT ts, data FROM hub WHERE ts >= ?", (since,))]
@@ -452,10 +467,23 @@ def api_lights():
     with db() as c:
         boards = []
         for (b,) in c.execute("SELECT DISTINCT board FROM lights WHERE ts > ?", (now - 86400,)).fetchall():
+            if not board_wanted(b, lights_only()):
+                continue
             ts, heard, signal, up, joins = c.execute(
                 "SELECT ts, heard, signal, up, joins FROM lights WHERE board=? ORDER BY ts DESC LIMIT 1", (b,)).fetchone()
             boards.append({"board": b, "age_s": round(now - ts), "heard": heard, "signal": signal, "up": up, "joins": joins})
-        evs = c.execute("SELECT ts, board, kind, text FROM lights_events WHERE kind != 'event' ORDER BY ts DESC LIMIT 30").fetchall()
+        # the server writes the log, so it is never in it: it is there when its log can be read
+        server = lights_state.get("board")
+        if server and lights_state["ok"] is not None and board_wanted(server, lights_only()):
+            boards.append({"board": server, "server": True, "age_s": round(now - lights_state["checked"]),
+                           "heard": 0 if lights_state["ok"] else None, "signal": None, "up": None, "joins": None})
+        # the WiFi probes (Picos) are listed with the boards; they report signal only
+        with lock:
+            probes = [device_state(d, now) for d in devices.values()]
+        boards += [{"board": p["label"], "probe": True, "state": p["state"], "age_s": p["age_s"],
+                    "heard": None, "signal": p["rssi"], "up": None, "joins": None} for p in probes]
+        evs = c.execute("SELECT ts, board, kind, text FROM lights_events WHERE kind != 'event' ORDER BY ts DESC LIMIT 1000").fetchall()
+        evs = [e for e in evs if board_wanted(e[1], lights_only())][:30]
         wired = [n for n, t in targets.items() if t.get("layer") != "wifi"]
         out = []
         for ts, b, k, text in evs:
@@ -474,6 +502,7 @@ def alert_catalog():
     items += [("check:" + n, d["label"], "Checks: WIFI") for n, d in devices.items()]
     with db() as c:
         boards = [r[0] for r in c.execute("SELECT DISTINCT board FROM lights ORDER BY board").fetchall()]
+    boards = [b for b in boards if board_wanted(b, lights_only())]
     items += [("board:" + b, b, "Lights boards") for b in boards]
     return items
 
@@ -567,6 +596,7 @@ def api_history():
         names = [r[0] for r in c.execute("SELECT DISTINCT board FROM lights WHERE ts >= ?", (since,)).fetchall()]
         mine = [n for n in names if n.lower() == board] if board else []
         lev = c.execute("SELECT ts, board, text FROM lights_events WHERE kind != 'event' AND ts>=? ORDER BY ts", (since,)).fetchall()
+        lev = [e for e in lev if board_wanted(e[1], lights_only())]
         if targets.get(name, {}).get("layer") == "wifi" or name in devices:
             lev = [e for e in lev if e[1] in mine]  # a WiFi chart shows only its own board's events
         signal = [r for n in mine for r in c.execute(
